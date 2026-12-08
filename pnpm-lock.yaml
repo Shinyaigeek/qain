@@ -24,11 +24,11 @@ importers:
         specifier: ^26.6.1
         version: 26.6.1
       marked:
-        specifier: ^18.0.13
-        version: 18.0.13
+        specifier: ^18.4.0
+        version: 18.4.0
       marked-gfm-heading-id:
         specifier: ^4.1.4
-        version: 4.1.4(marked@18.0.13)
+        version: 4.1.4(marked@18.4.0)
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -580,8 +580,8 @@ packages:
     peerDependencies:
       marked: '>=13 <19'
 
-  marked@18.0.13:
-    resolution: {integrity: sha512-xTxVzZsBFwunP6HDmtBkabUQEYArnP7/rMDGmPj9SlrKlQ4i8MdYVow+nJL0eOqwpUqhzBoTBRADGN6uYwPyOw==}
+  marked@18.4.0:
+    resolution: {integrity: sha512-evbvoaiBPFO2lk2kSkIbrwjPMuX/HjKyefPdZbtwccsJWY91xlLF/SzB5hRsAOwStztmKC09i+IGsUcTYMt//A==}
     engines: {node: '>= 20'}
     hasBin: true
 
@@ -1053,12 +1053,12 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  marked-gfm-heading-id@4.1.4(marked@18.0.13):
+  marked-gfm-heading-id@4.1.4(marked@18.4.0):
     dependencies:
       github-slugger: 2.0.0
-      marked: 18.0.13
+      marked: 18.4.0
 
-  marked@18.0.13: {}
+  marked@18.4.0: {}
 
   nanoid@3.3.20: {}
 
