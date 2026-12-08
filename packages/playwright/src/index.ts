@@ -54,9 +54,12 @@ export const expect = baseExpect.extend({
    * Honours `--update-snapshots` the same way the built-in matchers do:
    *   all      rewrite the baseline, pass
    *   changed  rewrite when it differs, pass
-   *   missing  write only when absent, otherwise fail on difference
-   *   default  Playwright 1.64+ reports this when no flag is passed; treated as missing
+   *   missing  write only when absent, pass; fail on difference
+   *   default  write only when absent, but fail that run; fail on difference
    *   none     never write
+   *
+   * Before Playwright 1.64 there is no `default`: `missing` is what a run without
+   * the flag reports, and it means what `default` means now.
    */
   async toMatchStyleSnapshot(page: Page, options: StyleSnapshotOptions = {}) {
     const assertionName = 'toMatchStyleSnapshot'
@@ -79,6 +82,13 @@ export const expect = baseExpect.extend({
         }
       }
       await write(baselinePath, `${JSON.stringify(actual, null, 2)}\n`)
+      if (updateMode === 'missing' && hasDefaultUpdateMode(info.config.version)) {
+        return {
+          name: assertionName,
+          pass: true,
+          message: () => `qain: created a new style baseline at ${baselinePath}`,
+        }
+      }
       // Matches how Playwright reports a freshly written screenshot baseline:
       // the run does not silently pass. Say so, so a first run does not read as a
       // real regression.
@@ -133,6 +143,15 @@ export const expect = baseExpect.extend({
     }
   },
 })
+
+/**
+ * Playwright 1.64 split the no-flag mode out of `missing` as `default`. From
+ * then on `missing` is only ever an explicit request to create baselines.
+ */
+function hasDefaultUpdateMode(playwrightVersion: string): boolean {
+  const [major = 0, minor = 0] = playwrightVersion.split('.').map(Number)
+  return major > 1 || (major === 1 && minor >= 64)
+}
 
 /** Replay needs the per-line text rectangles that `capture({ replay: true })` records. */
 function hasTextRuns(snapshot: Snapshot): boolean {
