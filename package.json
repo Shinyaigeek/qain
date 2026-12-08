@@ -17,7 +17,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
-    "@types/node": "^26.6.1",
+    "@types/node": "^26.6.11",
     "marked": "^18.4.0",
     "marked-gfm-heading-id": "^4.1.4",
     "typescript": "^7.0.2"
