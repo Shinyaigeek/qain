@@ -55,6 +55,7 @@ export const expect = baseExpect.extend({
    *   all      rewrite the baseline, pass
    *   changed  rewrite when it differs, pass
    *   missing  write only when absent, otherwise fail on difference
+   *   default  Playwright 1.64+ reports this when no flag is passed; treated as missing
    *   none     never write
    */
   async toMatchStyleSnapshot(page: Page, options: StyleSnapshotOptions = {}) {
