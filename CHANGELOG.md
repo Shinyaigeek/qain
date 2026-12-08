@@ -7,6 +7,14 @@ this monorepo are versioned together under
 
 ## [Unreleased]
 
+### Changed
+
+- **`@qain/vitest` now requires Vitest 5.** Vitest 5 changed the type parameters
+  of `Assertion` and `Matchers`, and a single declaration cannot merge with both
+  majors, so the `toMatchStyleSnapshot` typing now targets Vitest 5 and the peer
+  range is `>=5.0.0`. Projects on Vitest 4 should stay on `@qain/vitest` 0.0.6.
+  The matcher itself behaves the same.
+
 ## [0.0.6] - 2026-09-14
 
 ### Added
