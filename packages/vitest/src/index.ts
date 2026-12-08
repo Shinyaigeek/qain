@@ -122,13 +122,10 @@ expect.extend({
 
 export { expect }
 
-interface QainMatchers<R = unknown> {
-  toMatchStyleSnapshot(options?: StyleSnapshotOptions): Promise<R>
-}
-
 declare module 'vitest' {
-  // `T = any` (not unknown) because declaration merging requires the exact type
-  // parameter Vitest declares on Assertion.
-  interface Assertion<T = any> extends QainMatchers<T> {}
-  interface AsymmetricMatchersContaining extends QainMatchers {}
+  // Declaration merging requires the exact type parameters Vitest 5 declares on
+  // Matchers. Assertion and AsymmetricMatchersContaining both extend it.
+  interface Matchers<R extends void | Promise<void> = void | Promise<void>, T = unknown> {
+    toMatchStyleSnapshot(options?: StyleSnapshotOptions): Promise<void>
+  }
 }
