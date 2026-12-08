@@ -14,6 +14,13 @@ this monorepo are versioned together under
   majors, so the `toMatchStyleSnapshot` typing now targets Vitest 5 and the peer
   range is `>=5.0.0`. Projects on Vitest 4 should stay on `@qain/vitest` 0.0.6.
   The matcher itself behaves the same.
+- **`toMatchStyleSnapshot` in `@qain/playwright` follows Playwright 1.64's
+  `--update-snapshots=missing`.** Playwright 1.64 made `missing` an explicit mode
+  in which a test that only creates a missing snapshot passes, and moved the old
+  no-flag behaviour to a new `default` mode. The matcher now does the same on
+  Playwright 1.64 and later: with `--update-snapshots=missing` the run that
+  writes a new style baseline passes. Without the flag that run still fails, as
+  before.
 
 ## [0.0.6] - 2026-09-14
 
