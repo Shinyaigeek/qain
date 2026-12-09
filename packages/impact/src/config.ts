@@ -1,41 +1,46 @@
 import { readFile } from 'node:fs/promises'
-import { PSEUDO_STATES, type PseudoState } from '@qain/core'
-import type { ImpactConfig, TargetConfig } from './types.js'
+import type { ImpactConfig } from './types.js'
 
 export const DEFAULT_CONFIG_FILE = 'qain.impact.json'
 
-export const DEFAULT_CONFIG: Omit<ImpactConfig, 'targets'> = {
-  baselineDir: 'qain-baselines',
+export const DEFAULT_CONFIG: ImpactConfig = {
   componentAttributes: ['data-component', 'data-qain-component'],
-  origins: {
-    library: ['**/node_modules/**'],
-    theme: ['**/theme/**', '**/tokens*.css', '**/*.tokens.css'],
-  },
-  viewport: { width: 1280, height: 720 },
-  states: [],
+  ignoreIds: [],
   omitDerived: false,
 }
 
 export class ConfigError extends Error {}
 
-const EXAMPLE = [
-  '  {',
-  '    "baseUrl": "http://localhost:3000",',
-  '    "targets": [{ "name": "checkout", "path": "/checkout" }]',
-  '  }',
-].join('\n')
+/**
+ * Keys an older `qain.impact.json` carried, from when `qain impact` captured pages
+ * itself. Named so the error says what to do instead of only that the key is unknown.
+ */
+const REMOVED_KEYS = new Set([
+  'targets',
+  'baseUrl',
+  'baselineDir',
+  'viewport',
+  'states',
+  'browser',
+  'origins',
+])
 
 /**
- * Reads and validates the config. Everything except `targets` has a default, and
- * `targets` deliberately does not: there is no sound guess for which pages a team
- * wants captured, and guessing one would silently under-report.
+ * Reads the config. Every key is optional, and a missing file is fine unless the
+ * caller named it: `qain impact` runs on defaults.
  */
-export async function loadConfig(path: string): Promise<ImpactConfig> {
+export async function loadConfig(
+  path: string,
+  options: { required?: boolean } = {},
+): Promise<ImpactConfig> {
   let raw: string
   try {
     raw = await readFile(path, 'utf8')
-  } catch {
-    throw new ConfigError(`no config at ${path}. Create one with:\n\n${EXAMPLE}\n`)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !options.required) {
+      return { ...DEFAULT_CONFIG }
+    }
+    throw new ConfigError(`cannot read config ${path}: ${(error as Error).message}`)
   }
 
   let parsed: unknown
@@ -44,87 +49,48 @@ export async function loadConfig(path: string): Promise<ImpactConfig> {
   } catch (error) {
     throw new ConfigError(`${path} is not valid JSON: ${(error as Error).message}`)
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+  return parseConfig(parsed, path)
+}
+
+export function parseConfig(input: unknown, path: string): ImpactConfig {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
     throw new ConfigError(`${path} must contain a JSON object`)
   }
 
-  const input = parsed as Partial<ImpactConfig>
-
-  return {
-    ...DEFAULT_CONFIG,
-    ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
-    ...(input.browser ? { browser: input.browser } : {}),
-    baselineDir: input.baselineDir ?? DEFAULT_CONFIG.baselineDir,
-    componentAttributes: input.componentAttributes ?? DEFAULT_CONFIG.componentAttributes,
-    origins: {
-      library: input.origins?.library ?? DEFAULT_CONFIG.origins.library,
-      theme: input.origins?.theme ?? DEFAULT_CONFIG.origins.theme,
-    },
-    viewport: input.viewport ?? DEFAULT_CONFIG.viewport,
-    states: normalizeStates(input.states) ?? DEFAULT_CONFIG.states,
-    omitDerived: input.omitDerived ?? DEFAULT_CONFIG.omitDerived,
-    targets: normalizeTargets(input.targets, path),
-  }
-}
-
-function normalizeTargets(targets: unknown, path: string): TargetConfig[] {
-  if (!Array.isArray(targets) || targets.length === 0) {
-    throw new ConfigError(`${path} must list at least one target under "targets"`)
-  }
-
-  const seen = new Set<string>()
-  return targets.map((target, index) => {
-    if (typeof target !== 'object' || target === null) {
-      throw new ConfigError(`targets[${index}] must be an object`)
-    }
-    const config = target as TargetConfig
-    if (!config.name) throw new ConfigError(`targets[${index}] needs a "name"`)
-    if (!config.path && !config.url) {
-      throw new ConfigError(`target "${config.name}" needs a "path" or a "url"`)
-    }
-    // The name becomes a filename, so a collision would have one target silently
-    // overwrite another's baseline.
-    if (seen.has(config.name)) throw new ConfigError(`duplicate target name "${config.name}"`)
-    seen.add(config.name)
-
-    const states = normalizeStates(config.states)
-    return { ...config, ...(states ? { states } : {}) }
-  })
-}
-
-/**
- * The resting state is always captured, so `states` names only the pseudo-states to
- * force on top of it. `"default"` is rejected rather than ignored: silently
- * dropping it would leave someone believing they had asked for something.
- */
-function normalizeStates(states: unknown): PseudoState[] | undefined {
-  if (states === undefined) return undefined
-  if (!Array.isArray(states)) throw new ConfigError('"states" must be an array')
-
-  const allowed = new Set<string>(PSEUDO_STATES)
-  for (const state of states) {
-    if (typeof state !== 'string' || !allowed.has(state)) {
+  for (const key of Object.keys(input)) {
+    if (key in DEFAULT_CONFIG) continue
+    if (REMOVED_KEYS.has(key)) {
       throw new ConfigError(
-        `unknown state ${JSON.stringify(state)}; allowed: ${[...allowed].join(', ')} ` +
-          '(the resting state is always captured)',
+        `${path}: "${key}" is no longer read. qain impact compares snapshots you capture ` +
+          'yourself: run `qain snap` (or @qain/storybook, @qain/playwright) on each side, ' +
+          'then `qain impact <before> <after>`.',
       )
     }
-  }
-  return states as PseudoState[]
-}
-
-/** The URL a target resolves to. Throws rather than capturing the wrong page. */
-export function targetUrl(target: TargetConfig, baseUrl: string | undefined): string {
-  if (target.url) return target.url
-  if (!baseUrl) {
     throw new ConfigError(
-      `target "${target.name}" uses "path", so the config needs a "baseUrl" (or give the target an absolute "url")`,
+      `${path}: unknown key "${key}"; allowed: ${Object.keys(DEFAULT_CONFIG).join(', ')}`,
     )
   }
-  return new URL(target.path!, baseUrl).toString()
+
+  const config = input as Partial<Record<keyof ImpactConfig, unknown>>
+  return {
+    componentAttributes: stringList(config.componentAttributes, 'componentAttributes', path) ?? [
+      ...DEFAULT_CONFIG.componentAttributes,
+    ],
+    ignoreIds: stringList(config.ignoreIds, 'ignoreIds', path) ?? [],
+    omitDerived: flag(config.omitDerived, 'omitDerived', path) ?? DEFAULT_CONFIG.omitDerived,
+  }
 }
 
-/** Baselines are one JSON per target, named by target. Keep it filesystem-safe. */
-export function baselineName(name: string): string {
-  return name.replace(/[^a-zA-Z0-9_-]+/g, '-')
+function stringList(value: unknown, key: string, path: string): string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+    throw new ConfigError(`${path}: "${key}" must be an array of strings`)
+  }
+  return value
+}
+
+function flag(value: unknown, key: string, path: string): boolean | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') throw new ConfigError(`${path}: "${key}" must be true or false`)
+  return value
 }

@@ -23,10 +23,10 @@ import {
   DEFAULT_CONFIG_FILE,
   formatImpactMarkdown,
   formatImpactText,
+  InputError,
   loadConfig,
   renderShots,
   runImpact,
-  updateBaselines,
 } from '@qain/impact'
 import { chromium } from 'playwright-core'
 
@@ -36,7 +36,8 @@ const USAGE = `qain — semantic style-regression testing
   qain diff <before> <after> [opts] compare two snapshots
   qain view <snapshot> [opts]       rebuild the page from a snapshot, as HTML
   qain shot <before> <after> [opts] render before.png, after.png and diff.png
-  qain impact [options]             blast radius of the working tree, per component
+  qain impact <before> <after> [opts]
+                                    blast radius of two snapshot sets, per cause
 
 snap options
   -o, --out <file>         write JSON here (default: stdout)
@@ -81,13 +82,18 @@ view options
       --port <n>           port for --serve (default: first free from 4179)
 
 impact options
-      --config <file>      target list and grouping rules (default: qain.impact.json)
-      --update             (re)write the baselines instead of diffing — run this on
-                           the base branch, never on the PR
-      --shots <dir>        render before/after/diff PNGs for every changed target
+  <before> <after>         two directories of *.qain.json, paired by relative path,
+                           or two snapshot files. Capture them yourself, e.g. with
+                           \`qain snap --rules\` on each revision
+      --config <file>      componentAttributes, ignoreIds, omitDerived
+                           (default: qain.impact.json, if present)
+      --ignore-id <glob>   add to the config's ignoreIds; repeatable
+      --shots <dir>        render before/after/diff PNGs for every changed pair
+                           (both sides need \`snap --replay\` data)
+      --browser <path>     Chromium executable for --shots
       --markdown <file>    write the report as a PR comment
       --json               emit the report as JSON
-      --omit-derived       hide components that only moved
+      --omit-derived       drop collateral movement from the report
       --no-color           plain text
 
 shot options
@@ -455,21 +461,18 @@ async function shot(argv: string[]): Promise<number> {
 // ---------------------------------------------------------------------------
 
 /**
- * The blast radius of the working tree, grouped by the component a change landed
- * in and by the stylesheet that caused it.
- *
- * Deliberately asymmetric: it captures HEAD only and diffs against baselines
- * committed from the base branch. Capturing both sides per PR would mean checking
- * out, installing and building the base ref inside the PR job, which is the
- * slowest and most brittle shape this could take.
+ * The blast radius of a change, from two snapshot sets the caller captured: one
+ * row per cause, with the components and snapshots it reached.
  */
 async function impact(argv: string[]): Promise<number> {
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
     args: argv,
+    allowPositionals: true,
     options: {
-      config: { type: 'string', default: DEFAULT_CONFIG_FILE },
-      update: { type: 'boolean', default: false },
+      config: { type: 'string' },
+      'ignore-id': { type: 'string', multiple: true },
       shots: { type: 'string' },
+      browser: { type: 'string' },
       markdown: { type: 'string' },
       json: { type: 'boolean', default: false },
       'omit-derived': { type: 'boolean', default: false },
@@ -477,30 +480,34 @@ async function impact(argv: string[]): Promise<number> {
     },
   })
 
-  const config = await loadConfig(values.config!).catch((error: unknown) => {
-    if (error instanceof ConfigError) {
+  const [beforePath, afterPath] = positionals
+  if (!beforePath || !afterPath || positionals.length > 2) {
+    process.stderr.write(
+      'qain impact: two snapshot sets are required: qain impact <before> <after>\n',
+    )
+    return 2
+  }
+
+  let report: Awaited<ReturnType<typeof runImpact>>
+  try {
+    // A config the user named has to exist; the default one is optional.
+    const config = await loadConfig(values.config ?? DEFAULT_CONFIG_FILE, {
+      required: values.config !== undefined,
+    })
+    if (values['omit-derived']) config.omitDerived = true
+    if (values['ignore-id']) config.ignoreIds = [...config.ignoreIds, ...values['ignore-id']]
+
+    report = await runImpact(beforePath, afterPath, config, {
+      ...(values.shots ? { shotsDir: values.shots } : {}),
+      ...(values.browser ? { browser: values.browser } : {}),
+    })
+  } catch (error) {
+    if (error instanceof ConfigError || error instanceof InputError) {
       process.stderr.write(`qain impact: ${error.message}\n`)
-      return null
+      return 2
     }
     throw error
-  })
-  if (!config) return 2
-  if (values['omit-derived']) config.omitDerived = true
-
-  const onProgress = (name: string, index: number, total: number) => {
-    process.stderr.write(`qain impact: [${index + 1}/${total}] ${name}\n`)
   }
-
-  if (values.update) {
-    const written = await updateBaselines(config, { onProgress })
-    process.stderr.write(`qain impact: ${written.length} baseline(s) → ${config.baselineDir}\n`)
-    return 0
-  }
-
-  const report = await runImpact(config, {
-    ...(values.shots ? { shotsDir: values.shots } : {}),
-    onProgress,
-  })
 
   if (values.markdown) {
     await writeFile(values.markdown, formatImpactMarkdown(report))
@@ -517,11 +524,10 @@ async function impact(argv: string[]): Promise<number> {
     process.stdout.write(`${formatImpactText(report, { color })}\n`)
   }
 
-  // 2 is a broken run. 1 covers both "something changed" and "a target has no
-  // baseline" — an unbaselined target is unreviewed, not clean, and exiting 0 on
-  // one would be exactly the silent miss this command exists to prevent.
-  if (report.summary.errors > 0) return 2
-  return report.summary.changes > 0 || report.summary.missingBaselines > 0 ? 1 : 0
+  // A snapshot on one side only is unreviewed, not clean: exiting 0 on it would be
+  // exactly the silent miss this command exists to prevent.
+  const { changes, added, removed } = report.summary
+  return changes > 0 || added > 0 || removed > 0 ? 1 : 0
 }
 
 // ---------------------------------------------------------------------------

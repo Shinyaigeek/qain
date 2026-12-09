@@ -1,37 +1,29 @@
-export { buildReport, componentOf, type TargetResult } from './aggregate.js'
-export { captureTarget, withBrowser } from './capture.js'
+export { buildReport, componentOf } from './aggregate.js'
 export {
-  baselineName,
   ConfigError,
   DEFAULT_CONFIG,
   DEFAULT_CONFIG_FILE,
   loadConfig,
-  targetUrl,
+  parseConfig,
 } from './config.js'
-export {
-  classifyOrigin,
-  compareOrigin,
-  globToRegExp,
-  originId,
-  packageNameFrom,
-  shorten,
-} from './origin.js'
 export { type FormatOptions, formatImpactMarkdown, formatImpactText } from './report.js'
-export { baselinePath, type RunOptions, runImpact, updateBaselines } from './run.js'
+export { type RunOptions, runImpact } from './run.js'
 export { composeDiff, hasTextRuns, renderShots, type Shots } from './shots.js'
+export {
+  InputError,
+  loadPairs,
+  type NamedPair,
+  readSnapshot,
+  SNAPSHOT_SUFFIX,
+} from './snapshots.js'
 export {
   type CauseRef,
   type ComponentImpact,
   type ImpactConfig,
   type ImpactReport,
   type ImpactSummary,
-  type OriginImpact,
-  type OriginKind,
-  type OriginPatterns,
-  type OriginRef,
   REPORT_VERSION,
-  type TargetConfig,
-  type TargetImpact,
-  type TargetStatus,
+  type SnapshotImpact,
+  type SnapshotStatus,
   UNGROUPED,
 } from './types.js'

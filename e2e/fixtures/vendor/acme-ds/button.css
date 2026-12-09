@@ -1,6 +1,5 @@
-/* Stands in for a design system shipped as a package. The impact tests point
-   `origins.library` at /vendor/ because a fixture under node_modules/ would be
-   swallowed by .gitignore. */
+/* Stands in for a design system shipped as a package. Under /vendor/ rather
+   than /node_modules/, which .gitignore would swallow. */
 .acme-Button {
   padding: 8px 16px;
   background: rgb(29, 78, 216);
