@@ -86,6 +86,16 @@ function split(counts: {
     .join(' · ')
 }
 
+/**
+ * Said only when true: a change more than one cause explains, such as a resize on
+ * a node whose `width` and `display` both moved, counts under each of them.
+ */
+function overlap(report: ImpactReport): string | null {
+  const credited = report.causes.reduce((sum, cause) => sum + cause.changes, 0)
+  if (credited <= report.summary.explained) return null
+  return `rows overlap: a change with several causes counts under each, so they add up to ${credited}, not ${report.summary.explained}`
+}
+
 /** The terminal report. Causes first: "one token moved, and here is where" is the headline. */
 export function formatImpactText(report: ImpactReport, options: FormatOptions = {}): string {
   const color = options.color ?? false
@@ -95,6 +105,8 @@ export function formatImpactText(report: ImpactReport, options: FormatOptions = 
 
   if (report.causes.length > 0) {
     lines.push('', 'causes')
+    const note = overlap(report)
+    if (note) lines.push(`  ${dim(note)}`)
     for (const cause of report.causes) {
       lines.push(`  ${paint(describeCauseImpact(cause), ANSI.bold, color)}  ${dim(cause.source)}`)
       lines.push(
@@ -174,6 +186,8 @@ export function formatImpactMarkdown(report: ImpactReport): string {
         `| \`${cell(describeCauseImpact(cause))}\` ${cell(cause.source)} | ${cause.changes} | ${cell(list(cause.components))} | ${cell(list(cause.snapshots))} |`,
       )
     }
+    const note = overlap(report)
+    if (note) out.push('', `_${note}._`)
   }
 
   for (const bucket of ['structure', 'unexplained'] as const) {

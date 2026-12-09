@@ -218,6 +218,38 @@ test('a container padding change is named, and its children land under it', asyn
   expect(report.unexplained).toEqual([])
 })
 
+test('two edits on one node each count only the changes they explain', async ({ page }) => {
+  // `.tag` changes colour and padding. The colour edit explains the colour and what
+  // tracks it; the padding edit explains the resize. Neither explains the other's.
+  const report = await reportFor(page, {
+    tag: ['/two-causes-base.html', '/two-causes-changed.html'],
+  })
+
+  const row = (property: string) => report.causes.find((c) => c.property === property)!
+  expect(report.causes.map(describeCauseImpact).sort()).toEqual([
+    '.tag { color: rgb(37, 99, 235) → rgb(220, 38, 38) }',
+    '.tag { padding: 4px → 12px }',
+  ])
+  expect(row('padding').changes, 'the resize is the only change padding explains').toBe(1)
+  expect(row('color').changes).toBeGreaterThan(1)
+  expect(row('color').changes + row('padding').changes).toBe(report.summary.explained)
+  expect(formatImpactText(report)).not.toContain('overlap')
+})
+
+test('a change two edits both explain counts under each, and the text says so', async ({
+  page,
+}) => {
+  const report = await reportFor(page, {
+    tag: ['/two-causes-base.html', '/two-causes-wide.html'],
+  })
+
+  expect(report.causes.map((c) => c.property).sort()).toEqual(['min-width', 'padding'])
+  expect(report.causes.map((c) => c.changes)).toEqual([1, 1])
+  expect(report.summary.explained).toBe(1)
+  expect(formatImpactText(report)).toContain('rows overlap')
+  expect(formatImpactMarkdown(report)).toContain('rows overlap')
+})
+
 test('a token read through a var() shorthand is named as the cause', async ({ page }) => {
   // `.card { padding: var(--space); border-radius: var(--radius) }` is the same text
   // on both pages. Chromium leaves a var() shorthand unexpanded, so its longhands

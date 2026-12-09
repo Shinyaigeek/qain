@@ -168,6 +168,16 @@ that declaration as the cause, with `"property": "--accent"` and
 `"via": "color"` naming the node's property that read it. `via` is absent on
 a cause that is the node's own declaration.
 
+Each cause also lists `longhands`, the node's own properties whose value it
+decided: `["padding-top", "padding-right", "padding-bottom", "padding-left"]`
+for a `padding` edit, `["color"]` for `--accent` read through `color`. A change
+on the node is that cause's doing only when it depends on one of them. A style
+change depends on its property (and a `currentColor` follower on `color`), a
+`box` change on the box-model properties, `contrast` on `color`,
+`background-color` and `opacity`, and `paint-order` on the stacking
+properties. So a node whose `color` and `padding` both changed has two causes,
+and its resize belongs to `padding` alone.
+
 Chromium does not expand a shorthand that holds `var()`, such as
 `padding: var(--space)`, so the snapshot records it whole, and its longhands
 appear with an empty `value` and no `source`. qain reads such a longhand as

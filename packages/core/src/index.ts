@@ -20,6 +20,7 @@ export {
   describeCause,
   type ExplainOptions,
   explain,
+  explains,
 } from './explain.js'
 export { absoluteKey, assignKeys, relativeKey } from './identity.js'
 export {

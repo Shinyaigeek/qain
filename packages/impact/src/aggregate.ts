@@ -6,6 +6,7 @@ import {
   declaredValue,
   diff,
   explain,
+  explains,
   formatSource,
   isDerived,
   type QainNode,
@@ -115,7 +116,8 @@ interface Placed {
 
 /**
  * Diffs one pair and places each change: under the causes that explain it, or in
- * the bucket its kind maps to.
+ * the bucket its kind maps to. A node's causes are not all of its changes' causes:
+ * a `color` edit does not explain the same node's resize.
  */
 function placeChanges(
   name: string,
@@ -137,34 +139,38 @@ function placeChanges(
 
   // Derived changes are explained too: a container whose padding grew reads as
   // derived when its children resized to fit, and it is still the cause.
-  const own = new Map<string, CauseKey[]>()
+  const attributed = new Map<string, DeclarationChange[]>()
   for (const attribution of explain(changes, before.states, after.states, {
     includeDerived: true,
   })) {
-    if (attribution.causes.length > 0) {
-      own.set(changeId(attribution.state, attribution.key), attribution.causes.map(causeKey))
-    }
+    attributed.set(changeId(attribution.state, attribution.key), attribution.causes)
   }
+  const own = (change: Change): CauseKey[] =>
+    (attributed.get(changeId(change.state, change.key)) ?? [])
+      .filter((cause) => explains(cause, change))
+      .map(causeKey)
 
   const nodes = indexNodes(after)
   const fallback = indexNodes(before)
   const nodeAt = (id: string) => nodes.get(id) ?? fallback.get(id)
 
-  const resized = new Set(
-    changes.filter((c) => c.kind === 'box').map((c) => changeId(c.state, c.key)),
+  /** The causes of each box change, by node. */
+  const resized = new Map(
+    changes.filter((c) => c.kind === 'box').map((c) => [changeId(c.state, c.key), own(c)]),
   )
   /**
    * A box that resized with no declaration of its own behind it, under an ancestor
    * whose box changed for a reason that is named: the paragraphs that narrowed when
-   * their section's padding grew. The ancestor's cause is theirs.
+   * their section's padding grew. The ancestor's box cause is theirs; a colour edit
+   * on the same ancestor is not.
    */
   const inherited = (change: Change): CauseKey[] => {
     if (change.kind !== 'box') return []
     let parent = nodeAt(changeId(change.state, change.key))?.parent
     for (let depth = 0; parent !== undefined && depth < 256; depth++) {
       const id = changeId(change.state, parent)
-      const causes = resized.has(id) ? own.get(id) : undefined
-      if (causes) return causes
+      const causes = resized.get(id)
+      if (causes && causes.length > 0) return causes
       parent = nodeAt(id)?.parent
     }
     return []
@@ -181,7 +187,8 @@ function placeChanges(
   const placed: Placed[] = []
   for (const change of changes) {
     const id = changeId(change.state, change.key)
-    const causes = own.get(id) ?? (isDerived(change) ? [] : inherited(change))
+    const mine = own(change)
+    const causes = mine.length > 0 || isDerived(change) ? mine : inherited(change)
     const bucket =
       causes.length > 0
         ? 'explained'

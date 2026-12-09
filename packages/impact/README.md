@@ -95,10 +95,14 @@ Every change lands in exactly one place.
 - **causes.** One row per distinct declaration that changed: selector, property,
   and its value before and after. The source location is shown but is not part of
   the identity, because a rebuilt bundle renames its file and the same edit must
-  still fold into one row. Widest reach first.
+  still fold into one row. Widest reach first. A row counts only the changes its
+  declaration explains: on a node whose `color` and `padding` both changed, the
+  resize counts under `padding` and the colour under `color`. A change that two
+  declarations both explain, such as a resize on a node whose `padding` and
+  `width` both moved, counts under each, and the report says the rows overlap.
 - **structure.** The DOM itself changed: a node added or removed, an attribute,
-  text. A restyle of that same node lands here too, since a longer label is why
-  its button grew.
+  text. A restyle of that same node that no declaration explains lands here too,
+  since a longer label is why its button grew.
 - **unexplained.** The rendering changed and no declaration qain can see did. A
   stylesheet captured without `--rules`, or a rule that stopped matching. This is
   the section to read closely.

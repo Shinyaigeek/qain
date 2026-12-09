@@ -1,3 +1,4 @@
+import { CURRENT_COLOR_PROPERTIES } from './projection.js'
 import { type Declaration, type RuleIndex, winner } from './rules.js'
 import { SHORTHANDS, type Shorthand } from './shorthands.js'
 import type { CapturedState, Change, QainNode, StateName } from './types.js'
@@ -25,6 +26,13 @@ export interface DeclarationChange {
    * declaration on the node itself changed.
    */
   via?: string
+  /**
+   * The node's own longhands whose value this declaration decided: `padding-top`
+   * and `padding-left` for a `padding` edit, `color` for a token read through
+   * `color: var(--accent)`. A change on the node is this declaration's doing only
+   * when it depends on one of them; see `explains`.
+   */
+  longhands: string[]
 }
 
 export interface Attribution {
@@ -94,11 +102,20 @@ const BOX_MODEL_PROPERTIES: readonly string[] = [
 const CONTRAST_PROPERTIES: readonly string[] = ['color', 'background-color', 'opacity']
 const STACKING_PROPERTIES: readonly string[] = ['z-index', 'position', 'transform', 'opacity']
 
+/** Whether `cause` decided a property `change` depends on. */
+export function explains(cause: DeclarationChange, change: Change): boolean {
+  const properties = suspects(change)
+  return cause.longhands.some((longhand) => properties.includes(longhand))
+}
+
 /** Which declarations could plausibly have caused this change. */
 function suspects(change: Change): readonly string[] {
   switch (change.kind) {
     case 'style':
-      return [change.property]
+      // A derived `border-top-color` is the node's own `color`, restated.
+      return change.cause === 'derived' && CURRENT_COLOR_PROPERTIES.has(change.property)
+        ? [change.property, 'color']
+        : [change.property]
     case 'box':
       return BOX_MODEL_PROPERTIES
     case 'contrast':
@@ -178,7 +195,9 @@ export function explain(
         { value: to?.value ?? '', at: key, tree: afterTree },
       )) {
         const id = `${cause.property}|${declarationKey(cause.before)}|${declarationKey(cause.after)}`
-        if (!custom.has(id)) custom.set(id, { ...cause, via: shorthandName((to ?? from)!) })
+        const seen = custom.get(id)
+        if (seen) seen.longhands.push(property)
+        else custom.set(id, { ...cause, via: shorthandName((to ?? from)!), longhands: [property] })
       }
       // An unchanged value is never the cause of a change, so it does not belong in
       // the suspect list. Comparing anything *but* the value would keep it: a v2→v3
@@ -186,7 +205,7 @@ export function explain(
       // holds, which is exactly when `display: inline-flex → inline-flex` and
       // `border: none → none` crowd out the one declaration that actually moved.
       if (from && to && from.value === to.value) continue
-      causes.push({ property, before: from, after: to })
+      causes.push({ property, before: from, after: to, longhands: [property] })
     }
 
     const all = [...dedupe(causes), ...custom.values()]
@@ -312,7 +331,7 @@ function traceCustomProperties(
   before: Reading,
   after: Reading,
   depth = 0,
-): Omit<DeclarationChange, 'via'>[] {
+): Omit<DeclarationChange, 'via' | 'longhands'>[] {
   if (depth >= MAX_VAR_DEPTH) return []
   const references = new Map<string, { before?: VarReference; after?: VarReference }>()
   for (const reference of varReferences(before.value)) {
@@ -322,7 +341,7 @@ function traceCustomProperties(
     references.set(reference.name, { ...references.get(reference.name), after: reference })
   }
 
-  const out: Omit<DeclarationChange, 'via'>[] = []
+  const out: Omit<DeclarationChange, 'via' | 'longhands'>[] = []
   for (const [name, reference] of references) {
     // A property read on one side only is not what changed: the value that stopped
     // or started reading it is, and that is the node's own declaration.
@@ -377,7 +396,7 @@ function declarationKey(declaration: Declaration | null): string {
  * one rule, and the shorthand can state both sides, they are one edit too.
  */
 function dedupe(causes: DeclarationChange[]): DeclarationChange[] {
-  const seen = new Set<string>()
+  const seen = new Map<string, DeclarationChange>()
   const out: DeclarationChange[] = []
 
   for (const cause of foldLonghands(causes)) {
@@ -387,14 +406,20 @@ function dedupe(causes: DeclarationChange[]): DeclarationChange[] {
       continue
     }
     const origin = `${shorthand}|${sourceKey(cause.before)}|${sourceKey(cause.after)}`
-    if (seen.has(origin)) continue
-    seen.add(origin)
+    const folded = seen.get(origin)
+    if (folded) {
+      folded.longhands.push(...cause.longhands)
+      continue
+    }
     // Report the shorthand the author actually wrote, not the longhand we derived.
-    out.push({
+    const named: DeclarationChange = {
       property: cause.after?.shorthand ? shorthandName(cause.after) : shorthandName(cause.before!),
       before: cause.before,
       after: cause.after,
-    })
+      longhands: [...cause.longhands],
+    }
+    seen.set(origin, named)
+    out.push(named)
   }
   return out
 }
@@ -425,7 +450,12 @@ function foldLonghands(causes: DeclarationChange[]): DeclarationChange[] {
       )
       if (before === undefined || after === undefined) continue
       for (const member of changes) replaced.set(member, null)
-      replaced.set(changes[0]!, { property: shorthand.name, before, after })
+      replaced.set(changes[0]!, {
+        property: shorthand.name,
+        before,
+        after,
+        longhands: changes.flatMap((c) => c.longhands),
+      })
     }
   }
 
