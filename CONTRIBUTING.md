@@ -35,6 +35,12 @@ pnpm demo          # the README's worked example
 
 `pnpm check:fix` applies the formatter and safe lint fixes.
 
+CI also runs the demo under Bun, and `pnpm test` and `pnpm demo` under
+[Flashwright](https://github.com/xcodebeast/flashwright), a Playwright fork. The
+Flashwright job swaps the `catalog:` entries for Playwright at run time. To
+reproduce a failure there, apply the same `sed` from `.github/workflows/ci.yml`
+locally and run `pnpm install --no-frozen-lockfile`. Don't commit the result.
+
 ## Working in the monorepo
 
 - Packages live under `packages/*`. `@qain/core` is the engine; `cli`,

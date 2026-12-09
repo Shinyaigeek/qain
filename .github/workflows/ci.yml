@@ -77,6 +77,38 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Flashwright is a Playwright fork that users install under Playwright's
+  # package names. This job points the workspace catalog at it, so e2e, examples,
+  # the CLI and @qain/playwright's own devDependency all run on one copy of it,
+  # and the supply-chain settings in pnpm-workspace.yaml still apply. The lockfile
+  # is re-resolved here only; nothing is committed. Bump FLASHWRIGHT by hand:
+  # Dependabot does not see it.
+  flashwright:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FLASHWRIGHT: 1.64.1-flashwright.13
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Point the catalog at Flashwright
+        run: |
+          sed -i "/^catalog:/,/^$/{
+            s|^  playwright-core: .*|  playwright-core: npm:flashwright-core@${FLASHWRIGHT}|
+            s|^  '@playwright/test': .*|  '@playwright/test': npm:flashwright-test@${FLASHWRIGHT}|
+          }" pnpm-workspace.yaml
+      - run: pnpm install --no-frozen-lockfile
+      - run: test "$(pnpm --filter qain-e2e exec playwright --version)" = "Version ${FLASHWRIGHT}"
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm browsers --with-deps
+      - run: pnpm test
+      - run: pnpm demo
+
   # The packages also run under Bun. The demo spawns the CLI with
   # process.execPath, so running it with bun exercises the whole snap → diff →
   # replay cycle on the Bun runtime, CDP included.
