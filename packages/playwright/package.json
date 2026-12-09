@@ -12,7 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": { "@qain/core": "workspace:*" },
-  "peerDependencies": { "@playwright/test": ">=1.40.0" },
+  "peerDependencies": { "@playwright/test": ">=1.40.0 || ~1.64.1-0" },
   "devDependencies": { "@playwright/test": "catalog:" },
   "keywords": ["playwright", "visual-regression", "computed-styles", "qa", "chromium", "cdp"],
   "author": "Shinyaigeek",
