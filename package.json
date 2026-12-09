@@ -2,7 +2,7 @@
   "name": "qain-monorepo",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@11.9.0",
+  "packageManager": "pnpm@11.29.0",
   "scripts": {
     "build": "pnpm -r --filter './packages/*' build",
     "typecheck": "pnpm -r --filter './packages/*' typecheck",
@@ -16,9 +16,9 @@
     "check:fix": "biome check --write ."
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.5.6",
-    "@types/node": "^26.1.2",
-    "marked": "^18.0.7",
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^26.6.11",
+    "marked": "^18.4.0",
     "marked-gfm-heading-id": "^4.1.4",
     "typescript": "^7.0.2"
   }

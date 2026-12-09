@@ -85,7 +85,8 @@ test('a failing run never rewrites the baseline', async ({ page }) => {
   await page.goto('/?variant=regressed')
   await page.evaluate(() => document.fonts.ready)
 
-  expect(test.info().config.updateSnapshots).toBe('missing')
+  // No update flag: 'missing' up to Playwright 1.63, 'default' from 1.64.
+  expect(['missing', 'default']).toContain(test.info().config.updateSnapshots)
   for (const _attempt of [1, 2]) {
     await expect(async () => {
       await expect(page).toMatchStyleSnapshot({ path: baseline, states: ['hover'], rules: true })

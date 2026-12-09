@@ -43,10 +43,18 @@ This project takes concrete steps to reduce dependency risk, and reports about
 gaps in these are welcome:
 
 - **Install scripts are blocked by default.** Only packages listed in
-  `allowBuilds` (`pnpm-workspace.yaml`) may run lifecycle scripts.
+  `allowBuilds` (`pnpm-workspace.yaml`) may run lifecycle scripts, and a new
+  dependency that brings an unlisted script fails the install
+  (`strictDepBuilds`) until it is reviewed.
 - **New dependency versions have a cooldown.** `minimumReleaseAge` delays
   adoption of freshly published versions, blunting the window in which a
   compromised release can spread.
+- **A trust downgrade fails the install.** `trustPolicy: no-downgrade` rejects
+  a version published with weaker evidence (no provenance, a bare token) than
+  the versions before it — the signature of a hijacked maintainer account.
+- **Transitive dependencies must come from the registry.** `blockExoticSubdeps`
+  rejects git and tarball URLs anywhere below the root `package.json`, so a
+  dependency cannot pull in code that never went through npm.
 - **Lockfile is frozen in CI** (`--frozen-lockfile`) and dependency updates flow
   through Dependabot for review.
 - **Published packages carry npm provenance** and are published from a tagged

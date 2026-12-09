@@ -30,7 +30,7 @@ test('primary button', async () => {
 
 ## Requires
 
-Vitest 4+ browser mode on the Playwright provider with a Chromium instance:
+Vitest 5+ browser mode on the Playwright provider with a Chromium instance:
 
 ```ts
 // vitest.config.ts

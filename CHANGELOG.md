@@ -7,6 +7,23 @@ this monorepo are versioned together under
 
 ## [Unreleased]
 
+### Changed
+
+- **`@qain/vitest` now requires Vitest 5.** Vitest 5 changed the type parameters
+  of `Assertion` and `Matchers`, and a single declaration cannot merge with both
+  majors, so the `toMatchStyleSnapshot` typing now targets Vitest 5 and the peer
+  range is `>=5.0.0`. Projects on Vitest 4 should stay on `@qain/vitest` 0.0.6.
+  The matcher itself behaves the same.
+- **`toMatchStyleSnapshot` in `@qain/playwright` follows Playwright 1.64's
+  `--update-snapshots=missing`.** Playwright 1.64 made `missing` an explicit mode
+  in which a test that only creates a missing snapshot passes, and moved the old
+  no-flag behaviour to a new `default` mode. The matcher now does the same on
+  Playwright 1.64 and later: with `--update-snapshots=missing` the run that
+  writes a new style baseline passes. Without the flag that run still fails, as
+  before.
+
+## [0.0.6] - 2026-09-14
+
 ### Added
 
 - **`ignorePaintOrder` for `diff()` (`--ignore-paint-order` on the CLI).** Paint
@@ -17,6 +34,13 @@ this monorepo are versioned together under
   page diffs against itself depending on the network. The flag mutes the
   `paint-order` change kind and nothing else: the declaration that restacked an
   element (`z-index`, `position`, …) is still reported as a style change.
+
+### Changed
+
+- **`@qain/cli` now requires `playwright-core` ^1.62.1.** 1.62.1 fixes the
+  1.62.0 regressions in tsconfig resolution (`extends` bare specifiers and
+  directory-form project references were fatal) and restores image-type
+  actionable elements to the accessibility snapshot.
 
 ## [0.0.5] - 2026-08-06
 
@@ -114,7 +138,8 @@ Initial release. Packages: `@qain/cli` (the `qain` CLI), `@qain/core`, `@qain/pl
   matcher, and Storybook test-runner matcher.
 - GitHub Action for posting diff summaries as PR comments.
 
-[Unreleased]: https://github.com/Shinyaigeek/qain/compare/v0.0.5...HEAD
+[Unreleased]: https://github.com/Shinyaigeek/qain/compare/v0.0.6...HEAD
+[0.0.6]: https://github.com/Shinyaigeek/qain/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/Shinyaigeek/qain/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/Shinyaigeek/qain/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/Shinyaigeek/qain/compare/v0.0.2...v0.0.3
