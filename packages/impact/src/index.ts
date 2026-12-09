@@ -6,7 +6,12 @@ export {
   loadConfig,
   parseConfig,
 } from './config.js'
-export { type FormatOptions, formatImpactMarkdown, formatImpactText } from './report.js'
+export {
+  describeCauseImpact,
+  type FormatOptions,
+  formatImpactMarkdown,
+  formatImpactText,
+} from './report.js'
 export { type RunOptions, runImpact } from './run.js'
 export { composeDiff, hasTextRuns, renderShots, type Shots } from './shots.js'
 export {
@@ -17,7 +22,7 @@ export {
   SNAPSHOT_SUFFIX,
 } from './snapshots.js'
 export {
-  type CauseRef,
+  type CauseImpact,
   type ComponentImpact,
   type ImpactConfig,
   type ImpactReport,
@@ -26,4 +31,6 @@ export {
   type SnapshotImpact,
   type SnapshotStatus,
   UNGROUPED,
+  type Uncaused,
+  type UncausedImpact,
 } from './types.js'

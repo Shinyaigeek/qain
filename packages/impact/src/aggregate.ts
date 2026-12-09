@@ -1,5 +1,9 @@
 import {
-  type Attribution,
+  type Change,
+  type ChangeKind,
+  changeId,
+  type DeclarationChange,
+  declaredValue,
   diff,
   explain,
   formatSource,
@@ -11,30 +15,37 @@ import {
 } from '@qain/core'
 import type { NamedPair } from './snapshots.js'
 import {
-  type CauseRef,
+  type CauseImpact,
   type ComponentImpact,
   type ImpactConfig,
   type ImpactReport,
   REPORT_VERSION,
   type SnapshotImpact,
   UNGROUPED,
+  type Uncaused,
+  type UncausedImpact,
 } from './types.js'
 
-/** Attribution and change are both addressed by (state, key). */
-function slot(state: StateName, key: string): string {
-  return `${state}\u0000${key}`
+/**
+ * Where a change of each kind lands when nothing explains it and it is not
+ * collateral. A change that has a cause is counted under that cause instead.
+ */
+const UNCAUSED_BUCKET: Record<ChangeKind, Exclude<Uncaused, 'collateral'>> = {
+  added: 'structure',
+  removed: 'structure',
+  attr: 'structure',
+  text: 'structure',
+  style: 'unexplained',
+  box: 'unexplained',
+  contrast: 'unexplained',
+  'paint-order': 'unexplained',
 }
 
-/**
- * Index a snapshot's nodes by state and key, so a change can be walked back up the
- * tree. `QainNode.parent` holds a key, not a reference, which is what makes the
- * walk possible from the serialized form at all.
- */
-function indexNodes(snapshot: Snapshot | undefined): Map<string, QainNode> {
+/** Every node of a snapshot, by (state, key). */
+function indexNodes(snapshot: Snapshot): Map<string, QainNode> {
   const index = new Map<string, QainNode>()
-  if (!snapshot) return index
   for (const state of snapshot.states) {
-    for (const node of state.nodes) index.set(slot(state.state, node.key), node)
+    for (const node of state.nodes) index.set(changeId(state.state, node.key), node)
   }
   return index
 }
@@ -43,9 +54,9 @@ function indexNodes(snapshot: Snapshot | undefined): Map<string, QainNode> {
  * The component a changed node belongs to: the nearest ancestor carrying one of the
  * configured attributes, the node itself included.
  *
- * The walk is the whole reason this is not a one-liner. A design system stamps its
- * name on the component's root element, but the element that actually changed is
- * usually a descendant — the span inside the button, not the button.
+ * A design system stamps its name on the component's root element, but the element
+ * that actually changed is usually a descendant: the span inside the button, not
+ * the button.
  */
 export function componentOf(
   node: QainNode | undefined,
@@ -54,85 +65,199 @@ export function componentOf(
   attributes: readonly string[],
 ): string {
   let current = node
-  // The tree is shallow and the map is by key, so a depth cap only guards against a
-  // corrupt snapshot whose parent chain contains a cycle.
+  // The depth cap only guards a corrupt snapshot whose parent chain loops.
   for (let depth = 0; current && depth < 256; depth++) {
     for (const attribute of attributes) {
       const value = current.attrs[attribute]
       if (value) return value
     }
-    current = current.parent ? nodes.get(slot(state, current.parent)) : undefined
+    current = current.parent ? nodes.get(changeId(state, current.parent)) : undefined
   }
   return UNGROUPED
 }
 
-interface Bucket {
+// ---------------------------------------------------------------------------
+
+/** A cause as the report identifies it. */
+interface CauseKey {
+  selector: string | null
+  property: string
+  before: string | null
+  after: string | null
+  source: string
+}
+
+function causeKey(cause: DeclarationChange): CauseKey {
+  // Prefer the declaration that renders now; a rule that stopped matching leaves
+  // only the `before` side to name.
+  const site = cause.after ?? cause.before
+  return {
+    selector: site?.selector ?? null,
+    property: cause.property,
+    before: cause.before ? declaredValue(cause.before) : null,
+    after: cause.after ? declaredValue(cause.after) : null,
+    source: formatSource(site?.source ?? null),
+  }
+}
+
+function causeId(cause: CauseKey): string {
+  return JSON.stringify([cause.selector, cause.property, cause.before, cause.after])
+}
+
+/** One change, resolved to where the report counts it. */
+interface Placed {
+  change: Change
+  snapshot: string
   component: string
-  snapshots: Set<string>
-  changes: number
-  primary: number
-  derived: number
-  causes: Map<string, { cause: CauseRef; count: number }>
-  examples: string[]
-}
-
-function bucket(map: Map<string, Bucket>, component: string): Bucket {
-  let found = map.get(component)
-  if (!found) {
-    found = {
-      component,
-      snapshots: new Set(),
-      changes: 0,
-      primary: 0,
-      derived: 0,
-      causes: new Map(),
-      examples: [],
-    }
-    map.set(component, found)
-  }
-  return found
-}
-
-/** The declarations behind one change, as readable causes. */
-function causesOf(attribution: Attribution | undefined): CauseRef[] {
-  if (!attribution || attribution.causes.length === 0) return []
-
-  const out: CauseRef[] = []
-  for (const change of attribution.causes) {
-    // Prefer the declaration that renders now; a rule that stopped matching leaves
-    // only the `before` side to name.
-    const winner = change.after ?? change.before
-    const source = winner?.source ?? null
-    out.push({
-      property: change.property,
-      selector: winner?.selector ?? null,
-      before: change.before?.value,
-      after: change.after?.value,
-      source: formatSource(source),
-    })
-  }
-  return out
-}
-
-function causeId(cause: CauseRef): string {
-  return `${cause.source}\u0000${cause.selector}\u0000${cause.property}\u0000${cause.before}\u0000${cause.after}`
+  causes: CauseKey[]
+  bucket: 'explained' | Uncaused
 }
 
 /**
- * Turns named snapshot pairs into one blast-radius report.
+ * Diffs one pair and places each change: under the causes that explain it, or in
+ * the bucket its kind maps to.
+ */
+function placeChanges(
+  name: string,
+  pair: { before: Snapshot; after: Snapshot },
+  config: ImpactConfig,
+  warnings: string[],
+): Placed[] {
+  const before = rekey(pair.before, config)
+  const after = rekey(pair.after, config)
+  const { changes } = diff(before, after)
+  if (changes.length === 0) return []
+
+  const carriesRules = (s: Snapshot) => s.states.some((state) => state.rules !== undefined)
+  if (!carriesRules(before) || !carriesRules(after)) {
+    warnings.push(
+      `${name}: a side carries no matched rules, so no change here can be traced to a cause. Capture both with \`qain snap --rules\`.`,
+    )
+  }
+
+  // Derived changes are explained too: a container whose padding grew reads as
+  // derived when its children resized to fit, and it is still the cause.
+  const own = new Map<string, CauseKey[]>()
+  for (const attribution of explain(changes, before.states, after.states, {
+    includeDerived: true,
+  })) {
+    if (attribution.causes.length > 0) {
+      own.set(changeId(attribution.state, attribution.key), attribution.causes.map(causeKey))
+    }
+  }
+
+  const nodes = indexNodes(after)
+  const fallback = indexNodes(before)
+  const nodeAt = (id: string) => nodes.get(id) ?? fallback.get(id)
+
+  const resized = new Set(
+    changes.filter((c) => c.kind === 'box').map((c) => changeId(c.state, c.key)),
+  )
+  /**
+   * A box that resized with no declaration of its own behind it, under an ancestor
+   * whose box changed for a reason that is named: the paragraphs that narrowed when
+   * their section's padding grew. The ancestor's cause is theirs.
+   */
+  const inherited = (change: Change): CauseKey[] => {
+    if (change.kind !== 'box') return []
+    let parent = nodeAt(changeId(change.state, change.key))?.parent
+    for (let depth = 0; parent !== undefined && depth < 256; depth++) {
+      const id = changeId(change.state, parent)
+      const causes = resized.has(id) ? own.get(id) : undefined
+      if (causes) return causes
+      parent = nodeAt(id)?.parent
+    }
+    return []
+  }
+
+  // A node whose DOM changed explains its own restyle: a longer label is why the
+  // button grew, even though no declaration did.
+  const restructured = new Set(
+    changes
+      .filter((c) => UNCAUSED_BUCKET[c.kind] === 'structure')
+      .map((c) => changeId(c.state, c.key)),
+  )
+
+  const placed: Placed[] = []
+  for (const change of changes) {
+    const id = changeId(change.state, change.key)
+    const causes = own.get(id) ?? (isDerived(change) ? [] : inherited(change))
+    const bucket =
+      causes.length > 0
+        ? 'explained'
+        : isDerived(change)
+          ? 'collateral'
+          : restructured.has(id)
+            ? 'structure'
+            : UNCAUSED_BUCKET[change.kind]
+    if (bucket === 'collateral' && config.omitDerived) continue
+
+    const owner = nodes.has(id) ? nodes : fallback
+    placed.push({
+      change,
+      snapshot: name,
+      component: componentOf(owner.get(id), change.state, owner, config.componentAttributes),
+      causes,
+      bucket,
+    })
+  }
+  return placed
+}
+
+// ---------------------------------------------------------------------------
+
+/** Counts with a first-seen example, the shape every section accumulates. */
+class Tally {
+  changes = 0
+  snapshots = new Set<string>()
+  components = new Map<string, number>()
+  example = ''
+
+  add(placed: Placed): void {
+    this.changes++
+    this.snapshots.add(placed.snapshot)
+    this.components.set(placed.component, (this.components.get(placed.component) ?? 0) + 1)
+    if (!this.example) this.example = placed.change.path
+  }
+
+  rankedComponents(): string[] {
+    return [...this.components.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([component]) => component)
+  }
+}
+
+function tallyIn<K>(map: Map<K, Tally>, key: K): Tally {
+  let tally = map.get(key)
+  if (!tally) {
+    tally = new Tally()
+    map.set(key, tally)
+  }
+  return tally
+}
+
+/**
+ * Turns named snapshot pairs into one blast-radius report, folded by cause.
  *
- * Pure: the snapshots are read by the caller. Both sides are rekeyed with the
- * config's `ignoreIds` before diffing, and the walk up to the owning component
- * uses the rekeyed trees, so it follows the same keys the diff reports.
+ * Pure: the caller reads the snapshots. Both sides are rekeyed with the config's
+ * `ignoreIds` before diffing, and the walk up to the owning component uses the
+ * rekeyed trees, so it follows the keys the diff reports.
  */
 export function buildReport(pairs: NamedPair[], config: ImpactConfig): ImpactReport {
-  const components = new Map<string, Bucket>()
-  const snapshots: SnapshotImpact[] = []
   const warnings: string[] = []
-
-  let changes = 0
-  let primary = 0
-  let derived = 0
+  const causes = new Map<string, { key: CauseKey; tally: Tally }>()
+  const uncaused = { structure: new Map<string, Tally>(), unexplained: new Map<string, Tally>() }
+  const components = new Map<
+    string,
+    { tally: Tally; buckets: Record<Placed['bucket'], number>; causes: Set<string> }
+  >()
+  const snapshots: SnapshotImpact[] = []
+  const totals: Record<Placed['bucket'], number> = {
+    explained: 0,
+    structure: 0,
+    unexplained: 0,
+    collateral: 0,
+  }
 
   for (const pair of pairs) {
     if (!pair.before || !pair.after) {
@@ -140,103 +265,97 @@ export function buildReport(pairs: NamedPair[], config: ImpactConfig): ImpactRep
         name: pair.name,
         status: pair.before ? 'removed' : 'added',
         changes: 0,
-        primary: 0,
-        derived: 0,
         components: [],
       })
       continue
     }
 
-    const before = rekey(pair.before, config)
-    const after = rekey(pair.after, config)
-    const result = diff(before, after, { omitDerived: config.omitDerived })
-    if (result.changes.length === 0) {
-      snapshots.push({
-        name: pair.name,
-        status: 'unchanged',
-        changes: 0,
-        primary: 0,
-        derived: 0,
-        components: [],
-      })
-      continue
-    }
+    const placed = placeChanges(
+      pair.name,
+      { before: pair.before, after: pair.after },
+      config,
+      warnings,
+    )
+    const local = new Tally()
 
-    const nodes = indexNodes(after)
-    const fallback = indexNodes(before)
-    const attributions = new Map<string, Attribution>()
-    // Derived changes are explained too: a container whose padding grew reads as
-    // derived when its children resized to fit, and it is still the cause.
-    for (const attribution of explain(result.changes, before.states, after.states, {
-      includeDerived: true,
-    })) {
-      attributions.set(slot(attribution.state, attribution.key), attribution)
-    }
-    if (attributions.size === 0) {
-      warnings.push(
-        `${pair.name}: no rule attribution, so no change can be traced to a declaration. Capture both sides with \`qain snap --rules\`.`,
-      )
-    }
+    for (const entry of placed) {
+      totals[entry.bucket]++
+      local.add(entry)
 
-    const local = new Map<string, number>()
-    let pairPrimary = 0
-    let pairDerived = 0
-
-    for (const change of result.changes) {
-      const at = slot(change.state, change.key)
-      const node = nodes.get(at) ?? fallback.get(at)
-      const owner = componentOf(
-        node,
-        change.state,
-        nodes.has(at) ? nodes : fallback,
-        config.componentAttributes,
-      )
-
-      const entry = bucket(components, owner)
-      entry.snapshots.add(pair.name)
-      entry.changes++
-      changes++
-      if (isDerived(change)) {
-        entry.derived++
-        pairDerived++
-        derived++
-      } else {
-        entry.primary++
-        pairPrimary++
-        primary++
+      let component = components.get(entry.component)
+      if (!component) {
+        component = {
+          tally: new Tally(),
+          buckets: { explained: 0, structure: 0, unexplained: 0, collateral: 0 },
+          causes: new Set(),
+        }
+        components.set(entry.component, component)
       }
-      if (entry.examples.length < 3 && !entry.examples.includes(change.path)) {
-        entry.examples.push(change.path)
-      }
-      local.set(owner, (local.get(owner) ?? 0) + 1)
+      component.tally.add(entry)
+      component.buckets[entry.bucket]++
 
-      for (const cause of causesOf(attributions.get(at))) {
+      if (entry.bucket === 'structure' || entry.bucket === 'unexplained') {
+        tallyIn(uncaused[entry.bucket], entry.component).add(entry)
+      }
+
+      // A change counts once per distinct cause, however many longhands named it.
+      const ids = new Set<string>()
+      for (const cause of entry.causes) {
         const id = causeId(cause)
-        const existing = entry.causes.get(id)
-        if (existing) existing.count++
-        else entry.causes.set(id, { cause, count: 1 })
+        if (ids.has(id)) continue
+        ids.add(id)
+        let row = causes.get(id)
+        if (!row) {
+          row = { key: cause, tally: new Tally() }
+          causes.set(id, row)
+        }
+        row.tally.add(entry)
+        component.causes.add(id)
       }
     }
 
     snapshots.push({
       name: pair.name,
-      status: 'changed',
-      changes: result.changes.length,
-      primary: pairPrimary,
-      derived: pairDerived,
-      components: [...local.entries()]
-        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-        .map(([name]) => name),
+      status: placed.length > 0 ? 'changed' : 'unchanged',
+      changes: placed.length,
+      components: local.rankedComponents(),
     })
   }
 
-  const listed = [...components.values()]
-    .map(toComponentImpact)
+  const causeRows: CauseImpact[] = [...causes.values()]
+    .map(({ key, tally }) => ({
+      ...key,
+      changes: tally.changes,
+      components: tally.rankedComponents(),
+      snapshots: [...tally.snapshots].sort(),
+      example: tally.example,
+    }))
     .sort(
       (a, b) =>
-        b.primary - a.primary || b.changes - a.changes || a.component.localeCompare(b.component),
+        b.components.length - a.components.length ||
+        b.snapshots.length - a.snapshots.length ||
+        b.changes - a.changes ||
+        a.property.localeCompare(b.property) ||
+        (a.selector ?? '').localeCompare(b.selector ?? ''),
     )
 
+  const componentRows: ComponentImpact[] = [...components.entries()]
+    .map(([component, { tally, buckets, causes: reached }]) => ({
+      component,
+      snapshots: [...tally.snapshots].sort(),
+      changes: tally.changes,
+      ...buckets,
+      causes: reached.size,
+      example: tally.example,
+    }))
+    .sort(
+      (a, b) =>
+        b.changes - b.collateral - (a.changes - a.collateral) ||
+        b.changes - a.changes ||
+        a.component.localeCompare(b.component),
+    )
+
+  const changes = Object.values(totals).reduce((sum, n) => sum + n, 0)
   return {
     qain: REPORT_VERSION,
     generatedAt: new Date().toISOString(),
@@ -245,28 +364,27 @@ export function buildReport(pairs: NamedPair[], config: ImpactConfig): ImpactRep
       changed: snapshots.filter((s) => s.status === 'changed').length,
       added: snapshots.filter((s) => s.status === 'added').length,
       removed: snapshots.filter((s) => s.status === 'removed').length,
-      components: listed.length,
+      components: componentRows.length,
+      causes: causeRows.length,
       changes,
-      primary,
-      derived,
+      ...totals,
     },
-    components: listed,
+    causes: causeRows,
+    structure: uncausedRows(uncaused.structure),
+    unexplained: uncausedRows(uncaused.unexplained),
+    components: componentRows,
     snapshots,
     warnings,
   }
 }
 
-function toComponentImpact(entry: Bucket): ComponentImpact {
-  return {
-    component: entry.component,
-    snapshots: [...entry.snapshots].sort(),
-    changes: entry.changes,
-    primary: entry.primary,
-    derived: entry.derived,
-    causes: [...entry.causes.values()]
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5)
-      .map(({ cause }) => cause),
-    examples: entry.examples,
-  }
+function uncausedRows(groups: Map<string, Tally>): UncausedImpact[] {
+  return [...groups.entries()]
+    .map(([component, tally]) => ({
+      component,
+      changes: tally.changes,
+      snapshots: [...tally.snapshots].sort(),
+      example: tally.example,
+    }))
+    .sort((a, b) => b.changes - a.changes || a.component.localeCompare(b.component))
 }

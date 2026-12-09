@@ -5,7 +5,16 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { type CdpSession, capture, type Snapshot } from '@qain/core'
-import { buildReport, DEFAULT_CONFIG, type ImpactReport } from '@qain/impact'
+import {
+  buildReport,
+  DEFAULT_CONFIG,
+  describeCauseImpact,
+  formatImpactMarkdown,
+  formatImpactText,
+  type ImpactConfig,
+  type ImpactReport,
+  REPORT_VERSION,
+} from '@qain/impact'
 
 const require = createRequire(import.meta.url)
 const cliManifest = require.resolve('@qain/cli/package.json')
@@ -106,6 +115,17 @@ test.describe('the CLI', () => {
     }
   })
 
+  test('ignoreIds in the config makes generated ids diff clean', async ({ page }) => {
+    const before = await snapSet(page, join(dir, 'before'), { form: '/generated-ids-a.html' })
+    const after = await snapSet(page, join(dir, 'after'), { form: '/generated-ids-b.html' })
+    expect(impact(dir, before, after).status).toBe(1)
+
+    await writeFile(join(dir, 'qain.impact.json'), JSON.stringify({ ignoreIds: ['mantine-*'] }))
+    const clean = impact(dir, before, after, '--json')
+    expect(clean.status, clean.stdout).toBe(0)
+    expect((JSON.parse(clean.stdout) as ImpactReport).structure).toEqual([])
+  })
+
   test('exits 2 on a broken run', async ({ page }) => {
     const before = await snapSet(page, join(dir, 'before'), { checkout: '/impact-base.html' })
 
@@ -145,23 +165,138 @@ test.describe('the CLI', () => {
 })
 
 // ---------------------------------------------------------------------------
+// The report
 
-test('groups changes under the design-system component that owns them', async ({ page }) => {
-  const report = buildReport(
-    [
-      {
-        name: 'checkout',
-        before: await snap(page, '/impact-base.html'),
-        after: await snap(page, '/impact-bumped.html'),
-      },
-    ],
-    DEFAULT_CONFIG,
-  )
+async function reportFor(
+  page: Page,
+  pairs: Record<string, [string, string]>,
+  config: Partial<ImpactConfig> = {},
+): Promise<ImpactReport> {
+  const named = []
+  for (const [name, [before, after]] of Object.entries(pairs)) {
+    named.push({ name, before: await snap(page, before), after: await snap(page, after) })
+  }
+  return buildReport(named, { ...DEFAULT_CONFIG, ...config })
+}
 
-  const button = report.components.find((c) => c.component === 'Button')
-  expect(button, 'the Button component should appear in the report').toBeTruthy()
-  expect(button!.snapshots).toEqual(['checkout'])
+test('a theme token folds every node it reached into one row', async ({ page }) => {
+  // Four chips and a note recolour, through an alias and a var() fallback. That is
+  // dozens of changes (color, the borders that track it, contrast) and one edit.
+  const report = await reportFor(page, {
+    'pages/a': ['/theme-base.html', '/theme-changed.html'],
+    'pages/b': ['/theme-base.html', '/theme-changed.html'],
+  })
+
+  expect(report.summary.changes).toBeGreaterThan(20)
+  expect(report.causes).toHaveLength(1)
+  const [accent] = report.causes
+  expect(accent).toMatchObject({
+    selector: ':root',
+    property: '--accent',
+    before: 'rgb(37, 99, 235)',
+    after: 'rgb(220, 38, 38)',
+    snapshots: ['pages/a', 'pages/b'],
+  })
+  expect(accent!.components).toEqual(['Chip', 'Note'])
+  expect(accent!.changes).toBe(report.summary.explained)
+  expect(accent!.source).toContain('theme-changed.html')
+  expect(report.unexplained).toEqual([])
+  expect(report.structure).toEqual([])
+})
+
+test('a container padding change is named, and its children land under it', async ({ page }) => {
+  // The paragraphs narrow to fit, so they are the deepest nodes that resized and the
+  // section's own resize reads as derived. The section's padding is still the cause,
+  // and the paragraphs that narrowed are what it reached.
+  const report = await reportFor(page, {
+    section: ['/container-base.html', '/container-changed.html'],
+  })
+
+  expect(report.causes.map(describeCauseImpact)).toEqual(['.section { padding: 16px → 32px 40px }'])
+  expect(report.causes[0]!.components).toEqual(['Section'])
+  expect(report.causes[0]!.changes).toBe(3)
+  expect(report.unexplained).toEqual([])
+})
+
+test('groups changes under the component that owns them, collateral apart', async ({ page }) => {
+  const report = await reportFor(page, {
+    checkout: ['/impact-base.html', '/impact-bumped.html'],
+  })
+
   // The label's colour lives on a span *inside* the button, and the span carries no
   // attribute of its own: it is only found by walking up to the nearest one.
-  expect(button!.examples.some((path) => path.includes('span'))).toBe(true)
+  const label = report.causes.find((c) => c.property === 'color')!
+  expect(label.selector).toBe('.acme-Button__label')
+  expect(label.components).toEqual(['Button'])
+  expect(label.example).toContain('span')
+
+  const padding = report.causes.find((c) => c.property === 'padding')!
+  expect(padding).toMatchObject({
+    selector: '.acme-Button',
+    before: '8px 16px',
+    after: '14px 16px',
+  })
+
+  // The card sits below the button, so a taller button pushes it down. That is
+  // collateral, counted and not billed as a regression.
+  const card = report.components.find((c) => c.component === 'Card')!
+  expect(card.collateral).toBe(card.changes)
+  expect(card.causes).toBe(0)
+  expect(report.unexplained).toEqual([])
+
+  const trimmed = await reportFor(
+    page,
+    { checkout: ['/impact-base.html', '/impact-bumped.html'] },
+    { omitDerived: true },
+  )
+  expect(trimmed.summary.collateral).toBe(0)
+  expect(trimmed.components.map((c) => c.component)).not.toContain('Card')
+  expect(trimmed.causes.map(describeCauseImpact)).toEqual(report.causes.map(describeCauseImpact))
+})
+
+test('a DOM change is structure, and a restyle nothing explains is unexplained', async ({
+  page,
+}) => {
+  const report = await reportFor(page, {
+    inserted: ['/base.html', '/inserted.html'],
+    // A longer label widens the button: the text change explains it.
+    relabelled: ['/ext-base.html', '/ext-longer-text.html'],
+  })
+  expect(report.structure.length).toBeGreaterThan(0)
+  expect(report.structure.flatMap((g) => g.snapshots)).toEqual(
+    expect.arrayContaining(['inserted', 'relabelled']),
+  )
+  expect(report.unexplained).toEqual([])
+
+  // The same restyle with the stylesheet out of sight: the rendering moved, and no
+  // declaration qain can see did.
+  const before = await snap(page, '/theme-base.html')
+  await page.goto('/theme-base.html')
+  await page.addStyleTag({ content: '.chip { letter-spacing: 2px; }' })
+  const cdp = (await page.context().newCDPSession(page)) as unknown as CdpSession
+  const after = await capture(cdp, { rules: false })
+  const blind = buildReport([{ name: 'theme', before, after }], DEFAULT_CONFIG)
+  expect(blind.unexplained.map((g) => g.component)).toContain('Chip')
+  expect(blind.warnings.join('\n')).toContain('qain snap --rules')
+})
+
+test('text, markdown and JSON carry the same report', async ({ page }) => {
+  const report = await reportFor(page, {
+    theme: ['/theme-base.html', '/theme-changed.html'],
+    inserted: ['/base.html', '/inserted.html'],
+  })
+  const text = formatImpactText(report)
+  const markdown = formatImpactMarkdown(report)
+  const json = JSON.parse(JSON.stringify(report)) as ImpactReport
+
+  const cause = describeCauseImpact(report.causes[0]!)
+  expect(text).toContain(cause)
+  expect(markdown).toContain(cause)
+  expect(json.causes[0]).toEqual(report.causes[0])
+  expect(json.qain).toBe(REPORT_VERSION)
+
+  for (const output of [text, markdown]) {
+    expect(output).toContain('the DOM itself changed')
+    expect(output.indexOf(cause)).toBeLessThan(output.indexOf('the DOM itself changed'))
+  }
 })

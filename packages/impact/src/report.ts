@@ -1,4 +1,11 @@
-import type { CauseRef, ComponentImpact, ImpactReport, SnapshotImpact } from './types.js'
+import type {
+  CauseImpact,
+  ComponentImpact,
+  ImpactReport,
+  ImpactSummary,
+  SnapshotImpact,
+  UncausedImpact,
+} from './types.js'
 
 export interface FormatOptions {
   color?: boolean
@@ -25,11 +32,17 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
-function describeCause(cause: CauseRef): string {
-  const selector = cause.selector ?? 'inline style'
-  const from = cause.before ?? '(unset)'
-  const to = cause.after ?? '(unset)'
-  return `${selector} { ${cause.property}: ${from} → ${to} }  ${cause.source}`
+/** At most `limit` names, then how many more. */
+function list(names: string[], limit = 6): string {
+  return names.length <= limit
+    ? names.join(', ')
+    : `${names.slice(0, limit).join(', ')} +${names.length - limit} more`
+}
+
+/** `.btn { padding: 8px 16px → 20px 16px }`, the way `qain diff` names a cause. */
+export function describeCauseImpact(cause: CauseImpact): string {
+  const scope = cause.selector ?? 'style=""'
+  return `${scope} { ${cause.property}: ${cause.before ?? '<unset>'} → ${cause.after ?? '<unset>'} }`
 }
 
 const STATUS_TEXT: Record<SnapshotImpact['status'], string> = {
@@ -39,36 +52,82 @@ const STATUS_TEXT: Record<SnapshotImpact['status'], string> = {
   removed: 'removed',
 }
 
-/** The terminal report. */
+/** What each uncaused section means, in one line a reviewer can act on. */
+const SECTIONS = {
+  structure: 'structure: the DOM itself changed',
+  unexplained: 'unexplained: the rendering changed and no declaration did',
+} as const
+
+function isClean(summary: ImpactSummary): boolean {
+  return summary.changes === 0 && summary.added === 0 && summary.removed === 0
+}
+
+function headline(summary: ImpactSummary): string {
+  if (isClean(summary)) return `no change across ${plural(summary.snapshots, 'snapshot')}`
+  const parts = [
+    `${summary.changed} of ${summary.snapshots} snapshots changed`,
+    `${plural(summary.changes, 'change')} from ${plural(summary.causes, 'cause')}`,
+  ]
+  if (summary.added > 0) parts.push(`${summary.added} added`)
+  if (summary.removed > 0) parts.push(`${summary.removed} removed`)
+  return parts.join(' · ')
+}
+
+/** `170 explained · 3 structure · 5 collateral`, zeros left out. */
+function split(counts: {
+  explained: number
+  structure: number
+  unexplained: number
+  collateral: number
+}): string {
+  return (['explained', 'structure', 'unexplained', 'collateral'] as const)
+    .filter((bucket) => counts[bucket] > 0)
+    .map((bucket) => `${counts[bucket]} ${bucket}`)
+    .join(' · ')
+}
+
+/** The terminal report. Causes first: "one token moved, and here is where" is the headline. */
 export function formatImpactText(report: ImpactReport, options: FormatOptions = {}): string {
   const color = options.color ?? false
-  const { summary } = report
-  const lines: string[] = []
+  const dim = (text: string) => paint(text, ANSI.dim, color)
+  const lines: string[] = [paint(`qain impact — ${headline(report.summary)}`, ANSI.bold, color)]
+  if (report.summary.changes > 0) lines.push(dim(split(report.summary)))
 
-  const headline =
-    summary.changes === 0 && summary.added === 0 && summary.removed === 0
-      ? `qain impact — no change across ${plural(summary.snapshots, 'snapshot')}`
-      : `qain impact — ${summary.changed} of ${summary.snapshots} snapshots changed · ` +
-        `${plural(summary.changes, 'change')} (${summary.primary} primary, ${summary.derived} derived)`
-  lines.push(paint(headline, ANSI.bold, color))
+  if (report.causes.length > 0) {
+    lines.push('', 'causes')
+    for (const cause of report.causes) {
+      lines.push(`  ${paint(describeCauseImpact(cause), ANSI.bold, color)}  ${dim(cause.source)}`)
+      lines.push(
+        `    ${plural(cause.changes, 'change')} in ${list(cause.components)} ${dim(`· ${list(cause.snapshots)}`)}`,
+      )
+      lines.push(`    ${dim(`e.g. ${cause.example}`)}`)
+    }
+  }
+
+  for (const bucket of ['structure', 'unexplained'] as const) {
+    const groups = report[bucket]
+    if (groups.length === 0) continue
+    lines.push('', SECTIONS[bucket])
+    const width = Math.max(...groups.map((g) => g.component.length))
+    for (const group of groups) {
+      lines.push(
+        `  ${pad(group.component, width)}  ${plural(group.changes, 'change')} ${dim(`· ${list(group.snapshots)}`)}`,
+      )
+      lines.push(`    ${dim(`e.g. ${group.example}`)}`)
+    }
+  }
 
   if (report.components.length > 0) {
     lines.push('', 'components')
+    const width = Math.max(...report.components.map((c) => c.component.length))
     for (const component of report.components) {
-      lines.push(`  ${paint(component.component, ANSI.bold, color)}  ${countsOf(component)}`)
-      lines.push(`    ${paint(`in ${component.snapshots.join(', ')}`, ANSI.dim, color)}`)
-      for (const cause of component.causes) {
-        lines.push(`    ${paint('←', ANSI.dim, color)} ${describeCause(cause)}`)
-      }
-      for (const example of component.examples.slice(0, 1)) {
-        lines.push(`    ${paint(`e.g. ${example}`, ANSI.dim, color)}`)
-      }
+      lines.push(`  ${pad(component.component, width)}  ${componentLine(component)}`)
     }
   }
 
   lines.push('', 'snapshots')
-  const statusWidth = Math.max(0, ...report.snapshots.map((t) => STATUS_TEXT[t.status].length))
-  const nameWidth = Math.max(0, ...report.snapshots.map((t) => t.name.length))
+  const statusWidth = Math.max(0, ...report.snapshots.map((s) => STATUS_TEXT[s.status].length))
+  const nameWidth = Math.max(0, ...report.snapshots.map((s) => s.name.length))
   for (const snapshot of report.snapshots) {
     const code =
       snapshot.status === 'changed'
@@ -78,12 +137,9 @@ export function formatImpactText(report: ImpactReport, options: FormatOptions = 
           : ANSI.yellow
     let line = `  ${paint(pad(STATUS_TEXT[snapshot.status], statusWidth), code, color)}  ${pad(snapshot.name, nameWidth)}`
     if (snapshot.status === 'changed') {
-      line += `  ${plural(snapshot.changes, 'change')} (${snapshot.primary} primary)`
-      if (snapshot.components.length > 0) {
-        line += `  ${paint(snapshot.components.slice(0, 4).join(', '), ANSI.dim, color)}`
-      }
+      line += `  ${plural(snapshot.changes, 'change')}  ${dim(list(snapshot.components, 4))}`
     }
-    lines.push(line)
+    lines.push(line.trimEnd())
   }
 
   for (const warning of report.warnings) {
@@ -93,49 +149,63 @@ export function formatImpactText(report: ImpactReport, options: FormatOptions = 
   return lines.join('\n')
 }
 
-function countsOf(component: ComponentImpact): string {
-  return `${plural(component.changes, 'change')} (${component.primary} primary)`
+function componentLine(component: ComponentImpact): string {
+  return [plural(component.changes, 'change'), plural(component.causes, 'cause'), split(component)]
+    .filter(Boolean)
+    .join(' · ')
 }
 
-/** A PR comment. Same information, folded so it does not dominate the thread. */
+/** A PR comment. Causes as the table up top; everything else folded away. */
 export function formatImpactMarkdown(report: ImpactReport): string {
   const { summary } = report
   const out: string[] = ['### qain impact', '']
 
-  if (summary.changes === 0 && summary.added === 0 && summary.removed === 0) {
-    out.push(`No style change across ${plural(summary.snapshots, 'snapshot')}.`)
+  if (isClean(summary)) {
+    out.push(`No change across ${plural(summary.snapshots, 'snapshot')}.`)
     return `${out.join('\n')}\n`
   }
 
-  out.push(
-    `**${summary.changed} of ${summary.snapshots} snapshots changed** — ` +
-      `${plural(summary.changes, 'change')} (${summary.primary} primary, ${summary.derived} derived) ` +
-      `across ${plural(summary.components, 'component')}.`,
-  )
+  out.push(`**${headline(summary)}**${summary.changes > 0 ? ` (${split(summary)})` : ''}`)
+
+  if (report.causes.length > 0) {
+    out.push('', '| cause | changes | components | snapshots |', '| --- | ---: | --- | --- |')
+    for (const cause of report.causes) {
+      out.push(
+        `| \`${cell(describeCauseImpact(cause))}\` ${cell(cause.source)} | ${cause.changes} | ${cell(list(cause.components))} | ${cell(list(cause.snapshots))} |`,
+      )
+    }
+  }
+
+  for (const bucket of ['structure', 'unexplained'] as const) {
+    const groups = report[bucket]
+    if (groups.length === 0) continue
+    out.push('', `<details><summary>${SECTIONS[bucket]} (${total(groups)})</summary>`, '')
+    out.push('| component | changes | snapshots | e.g. |', '| --- | ---: | --- | --- |')
+    for (const group of groups) {
+      out.push(
+        `| ${cell(group.component)} | ${group.changes} | ${cell(list(group.snapshots))} | \`${cell(group.example)}\` |`,
+      )
+    }
+    out.push('', '</details>')
+  }
 
   if (report.components.length > 0) {
     out.push('', '<details><summary>Components</summary>', '')
+    out.push('| component | changes | causes | split |', '| --- | ---: | ---: | --- |')
     for (const component of report.components) {
       out.push(
-        `**${component.component}** — ${countsOf(component)} in ${component.snapshots.join(', ')}`,
+        `| ${cell(component.component)} | ${component.changes} | ${component.causes} | ${split(component)} |`,
       )
-      for (const cause of component.causes) out.push(`- \`${describeCause(cause)}\``)
-      out.push('')
     }
-    out.push('</details>')
+    out.push('', '</details>')
   }
 
-  const notable = report.snapshots.filter((t) => t.status !== 'unchanged')
+  const notable = report.snapshots.filter((s) => s.status !== 'unchanged')
   if (notable.length > 0) {
-    out.push(
-      '',
-      '<details><summary>Snapshots</summary>',
-      '',
-      '| snapshot | status | changes |',
-      '| --- | --- | ---: |',
-    )
+    out.push('', '<details><summary>Snapshots</summary>', '')
+    out.push('| snapshot | status | changes |', '| --- | --- | ---: |')
     for (const snapshot of notable) {
-      out.push(`| ${snapshot.name} | ${STATUS_TEXT[snapshot.status]} | ${snapshot.changes} |`)
+      out.push(`| ${cell(snapshot.name)} | ${STATUS_TEXT[snapshot.status]} | ${snapshot.changes} |`)
     }
     out.push('', '</details>')
   }
@@ -143,4 +213,13 @@ export function formatImpactMarkdown(report: ImpactReport): string {
   for (const warning of report.warnings) out.push('', `> ⚠️ ${warning}`)
 
   return `${out.join('\n')}\n`
+}
+
+function total(groups: UncausedImpact[]): number {
+  return groups.reduce((sum, group) => sum + group.changes, 0)
+}
+
+/** A pipe would end the table cell early. */
+function cell(text: string): string {
+  return text.replace(/\|/g, '\\|')
 }

@@ -16,6 +16,7 @@ export { type DiffOptions, diff } from './diff.js'
 export {
   type Attribution,
   type DeclarationChange,
+  declaredValue,
   describeCause,
   type ExplainOptions,
   explain,
@@ -53,6 +54,7 @@ export {
   type Cause,
   type Change,
   type ChangeKind,
+  changeId,
   type Diff,
   type DiffSummary,
   FORMAT_VERSION,

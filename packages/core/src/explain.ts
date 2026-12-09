@@ -420,7 +420,8 @@ export function describeCause(cause: DeclarationChange): string {
   return `${scope} { ${cause.property}: ${from} → ${to}${bang} }${via}`
 }
 
-function declaredValue(declaration: Declaration): string {
+/** The value as the author wrote it: the whole shorthand when it came from one. */
+export function declaredValue(declaration: Declaration): string {
   const shorthand = declaration.shorthand
   return shorthand
     ? (shorthand.split(':').slice(1).join(':').trim() ?? declaration.value)
