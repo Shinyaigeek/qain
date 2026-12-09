@@ -7,6 +7,14 @@ this monorepo are versioned together under
 
 ## [Unreleased]
 
+### Added
+
+- **`@qain/playwright` installs alongside Flashwright.** Flashwright, a
+  Playwright fork, installs as `@playwright/test@npm:flashwright-test` with
+  prerelease versions such as `1.64.1-flashwright.13`. npm refused that against
+  the old `>=1.40.0` peer range with `ERESOLVE`. The range is now
+  `>=1.40.0 || ~1.64.1-0`. The matcher needed no code changes.
+
 ### Changed
 
 - **`@qain/vitest` now requires Vitest 5.** Vitest 5 changed the type parameters

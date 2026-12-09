@@ -25,6 +25,13 @@ Playwright report, naming every change and the CSS rule that caused it.
 `CSS.forcePseudoState` have no Firefox or WebKit equivalent, and qain is built on
 both.
 
+**Flashwright works too.** [Flashwright](https://github.com/xcodebeast/flashwright)
+is a Playwright fork that installs under the `@playwright/test` name
+(`npm i -D @playwright/test@npm:flashwright-test`). Its versions are prereleases
+such as `1.64.1-flashwright.13`, which `>=1.40.0` does not match, so the peer
+range also lists `~1.64.1-0`. qain's own test suite passes on it, including with
+its reused browser contexts and warm session.
+
 See the [main README](https://github.com/Shinyaigeek/qain#readme) for the full
 story.
 
