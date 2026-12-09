@@ -152,7 +152,17 @@ traced to the author declaration behind it:
 Each side of a cause is the declaration that **won the cascade** — importance,
 origin, and inline style resolved the way Chromium resolves them, with
 shorthands expanded and collapsed so one `padding` edit reads as one cause.
-`source.line`/`column` are 1-based. `unattributed: true` means the node
+`source.line`/`column` are 1-based.
+
+A declaration that reads a custom property can render differently while its
+own text holds: `color: var(--accent)` is the same before and after a theme
+edit to `--accent`. qain follows the `var()` up the tree to the node that
+declares `--accent`, through aliases and `var(--x, fallback)`, and reports
+that declaration as the cause, with `"property": "--accent"` and
+`"via": "color"` naming the node's property that read it. `via` is absent on
+a cause that is the node's own declaration.
+
+`unattributed: true` means the node
 changed but no declaration on it did — a longer label widened the button, a
 rule stopped matching, or the cause is in a stylesheet qain did not capture;
 qain says so rather than blaming an innocent rule. Attributions are keyed by

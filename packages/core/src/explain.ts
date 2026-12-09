@@ -1,5 +1,5 @@
 import { type Declaration, type RuleIndex, winner } from './rules.js'
-import type { CapturedState, Change, StateName } from './types.js'
+import type { CapturedState, Change, QainNode, StateName } from './types.js'
 
 /**
  * Attribution: turning "this button grew 24px" into "`.btn` in base.html:5 changed
@@ -17,6 +17,13 @@ export interface DeclarationChange {
   /** The declaration that won the cascade before, and after. Either may be absent. */
   before: Declaration | null
   after: Declaration | null
+  /**
+   * Set when `property` is a custom property the node reached through `var()`:
+   * names the node's own property that referenced it, e.g. `color` for a node whose
+   * `color: var(--accent)` held while `--accent` changed on `:root`. Absent when the
+   * declaration on the node itself changed.
+   */
+  via?: string
 }
 
 export interface Attribution {
@@ -154,11 +161,24 @@ export function explain(
     const beforeRules = rulesFor(before, state)![key] ?? []
     const afterRules = rulesFor(after, state)![key] ?? []
 
+    const beforeTree = treeOf(before, state)
+    const afterTree = treeOf(after, state)
     const causes: DeclarationChange[] = []
+    const custom = new Map<string, DeclarationChange>()
     for (const property of properties) {
       const from = winner(beforeRules, property)
       const to = winner(afterRules, property)
       if (!from && !to) continue
+      // A value that held can still render differently, when it reads a custom
+      // property that moved somewhere above: `color: var(--accent)` is the same
+      // text before and after a theme edit to `--accent`.
+      for (const cause of traceCustomProperties(
+        { value: from?.value ?? '', at: key, tree: beforeTree },
+        { value: to?.value ?? '', at: key, tree: afterTree },
+      )) {
+        const id = `${cause.property}|${declarationKey(cause.before)}|${declarationKey(cause.after)}`
+        if (!custom.has(id)) custom.set(id, { ...cause, via: property })
+      }
       // An unchanged value is never the cause of a change, so it does not belong in
       // the suspect list. Comparing anything *but* the value would keep it: a v2→v3
       // migration moves the winning rule's selector and source even when the value
@@ -168,16 +188,183 @@ export function explain(
       causes.push({ property, before: from, after: to })
     }
 
+    const all = [...dedupe(causes), ...custom.values()]
     attributions.push({
       state,
       key,
       path,
-      causes: dedupe(causes),
-      unattributed: causes.length === 0,
+      causes: all,
+      unattributed: all.length === 0,
     })
   }
   return attributions
 }
+
+// ---------------------------------------------------------------------------
+// Custom properties
+
+/**
+ * The cascade as seen from one state: a node's matched declarations, and its
+ * parent. A forced state holds only the forced subtrees, so an ancestor outside
+ * one (the `:root` that declares the theme) is looked up in the resting state.
+ */
+interface Tree {
+  rules(key: string): Declaration[]
+  parent(key: string): string | undefined
+}
+
+function treeOf(states: CapturedState[], state: StateName): Tree {
+  const layers = [state, 'default']
+    .map((name) => states.find((s) => s.state === name))
+    .filter((s): s is CapturedState => s !== undefined)
+    .map((s) => ({ rules: s.rules ?? {}, nodes: new Map(s.nodes.map((n) => [n.key, n])) }))
+  const node = (key: string): QainNode | undefined => {
+    for (const layer of layers) {
+      const found = layer.nodes.get(key)
+      if (found) return found
+    }
+    return undefined
+  }
+  return {
+    rules: (key) => {
+      for (const layer of layers) {
+        const found = layer.rules[key]
+        if (found) return found
+      }
+      return []
+    },
+    parent: (key) => node(key)?.parent,
+  }
+}
+
+/** A custom property's value, and the node that declared it. */
+interface Resolved {
+  declaration: Declaration
+  at: string
+}
+
+/**
+ * Custom properties inherit, so the value a node reads is the winning declaration
+ * on the nearest node, itself included, that declares one.
+ */
+function resolveCustomProperty(tree: Tree, name: string, from: string): Resolved | null {
+  let cursor: string | undefined = from
+  // The depth cap only guards a corrupt snapshot whose parent chain loops.
+  for (let depth = 0; cursor !== undefined && depth < 256; depth++) {
+    const declaration = winner(tree.rules(cursor), name)
+    if (declaration) return { declaration, at: cursor }
+    cursor = tree.parent(cursor)
+  }
+  return null
+}
+
+interface VarReference {
+  name: string
+  /** The text after the comma in `var(--x, fallback)`. */
+  fallback?: string
+}
+
+/**
+ * The `var()` references in a value, outermost first. A `var()` nested in another
+ * one's fallback is not listed: it applies only when the outer property is unset,
+ * and the trace reaches it then.
+ */
+function varReferences(value: string): VarReference[] {
+  const out: VarReference[] = []
+  const pattern = /var\(\s*(--[^\s,)]+)\s*/g
+  for (let match = pattern.exec(value); match; match = pattern.exec(value)) {
+    let depth = 1
+    let i = match.index + match[0].length
+    const comma = value[i] === ',' ? i : -1
+    for (; i < value.length && depth > 0; i++) {
+      if (value[i] === '(') depth++
+      else if (value[i] === ')') depth--
+    }
+    const reference: VarReference = { name: match[1]! }
+    if (comma >= 0) reference.fallback = value.slice(comma + 1, i - 1).trim()
+    out.push(reference)
+    pattern.lastIndex = i
+  }
+  return out
+}
+
+/** Deep enough for any theme's alias chain, shallow enough to stop a cycle. */
+const MAX_VAR_DEPTH = 8
+
+interface Reading {
+  value: string
+  /** The node the value is resolved at: custom properties resolve where declared. */
+  at: string
+  tree: Tree
+}
+
+/**
+ * The custom properties behind two readings of a value that resolve differently.
+ * Follows `var(--a)` to the declaration of `--a` on each side; when both declare
+ * the same text, follows that text's own `var()` in turn.
+ *
+ * Only a property both sides read is traced. When the node's own value switched
+ * from `var(--a)` to `var(--b)`, that declaration is the cause, and whatever
+ * happened to `--a` since is not this node's business.
+ */
+function traceCustomProperties(
+  before: Reading,
+  after: Reading,
+  depth = 0,
+): Omit<DeclarationChange, 'via'>[] {
+  if (depth >= MAX_VAR_DEPTH) return []
+  const references = new Map<string, { before?: VarReference; after?: VarReference }>()
+  for (const reference of varReferences(before.value)) {
+    references.set(reference.name, { ...references.get(reference.name), before: reference })
+  }
+  for (const reference of varReferences(after.value)) {
+    references.set(reference.name, { ...references.get(reference.name), after: reference })
+  }
+
+  const out: Omit<DeclarationChange, 'via'>[] = []
+  for (const [name, reference] of references) {
+    // A property read on one side only is not what changed: the value that stopped
+    // or started reading it is, and that is the node's own declaration.
+    if (!reference.before || !reference.after) continue
+    const from = resolveCustomProperty(before.tree, name, before.at)
+    const to = resolveCustomProperty(after.tree, name, after.at)
+
+    if (!from && !to) {
+      // Unset on both sides, so each falls back. A fallback that changed text is
+      // the node's own declaration changing, which is reported already.
+      out.push(
+        ...traceCustomProperties(
+          { ...before, value: reference.before.fallback ?? '' },
+          { ...after, value: reference.after.fallback ?? '' },
+          depth + 1,
+        ),
+      )
+      continue
+    }
+    if (from?.declaration.value !== to?.declaration.value) {
+      out.push({
+        property: name,
+        before: from?.declaration ?? null,
+        after: to?.declaration ?? null,
+      })
+      continue
+    }
+    out.push(
+      ...traceCustomProperties(
+        { value: from!.declaration.value, at: from!.at, tree: before.tree },
+        { value: to!.declaration.value, at: to!.at, tree: after.tree },
+        depth + 1,
+      ),
+    )
+  }
+  return out
+}
+
+function declarationKey(declaration: Declaration | null): string {
+  return declaration ? `${sourceKey(declaration)}|${declaration.value}` : '-'
+}
+
+// ---------------------------------------------------------------------------
 
 /**
  * `padding: 8px 16px -> 20px 16px` wins four longhands, two of which are unchanged
@@ -229,7 +416,8 @@ export function describeCause(cause: DeclarationChange): string {
   const to = after ? declaredValue(after) : '<unset>'
   const bang = after?.important ? ' !important' : ''
 
-  return `${scope} { ${cause.property}: ${from} → ${to}${bang} }`
+  const via = cause.via ? ` (via ${cause.via})` : ''
+  return `${scope} { ${cause.property}: ${from} → ${to}${bang} }${via}`
 }
 
 function declaredValue(declaration: Declaration): string {

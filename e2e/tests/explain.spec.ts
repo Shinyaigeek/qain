@@ -1,5 +1,13 @@
 import { expect, type Page, test } from '@playwright/test'
-import { type CdpSession, capture, diff, type Snapshot, winner } from '@qain/core'
+import {
+  type CdpSession,
+  capture,
+  describeCause,
+  diff,
+  explain,
+  type Snapshot,
+  winner,
+} from '@qain/core'
 
 async function snap(page: Page, path: string, options = {}): Promise<Snapshot> {
   await page.goto(path)
@@ -208,4 +216,79 @@ test('a padding change under :hover is explained by the rule that set it', async
   expect(cause.before!.selector).toBe('.btn:hover')
   expect(cause.before!.shorthand).toBe('padding: 24px 16px')
   expect(cause.after!.shorthand).toBe('padding: 40px 16px')
+})
+
+// ---------------------------------------------------------------------------
+// Custom properties
+
+test('a theme token is the cause when the declaration reading it did not change', async ({
+  page,
+}) => {
+  // `.chip { color: var(--brand) }` is the same text on both pages; only `--accent`
+  // on `:root` moved, and `--brand` reads it. Comparing the chip's own winning
+  // value would find nothing.
+  const before = await snap(page, '/theme-base.html', { rules: true })
+  const after = await snap(page, '/theme-changed.html', { rules: true })
+  const result = diff(before, after)
+
+  const chips = result.attributions.filter((a) => a.path.includes('span'))
+  expect(chips).toHaveLength(4)
+  for (const chip of chips) {
+    expect(chip.unattributed).toBe(false)
+    expect(chip.causes).toHaveLength(1)
+    const cause = chip.causes[0]!
+    expect(cause.property).toBe('--accent')
+    expect(cause.via).toBe('color')
+    expect(cause.before!.selector).toBe(':root')
+    expect(cause.before!.value).toBe('rgb(37, 99, 235)')
+    expect(cause.after!.value).toBe('rgb(220, 38, 38)')
+    expect(cause.after!.source).not.toBeNull()
+  }
+  expect(describeCause(chips[0]!.causes[0]!)).toBe(
+    ':root { --accent: rgb(37, 99, 235) → rgb(220, 38, 38) } (via color)',
+  )
+})
+
+test('a token reached through a var() fallback is traced too', async ({ page }) => {
+  // `.note { color: var(--note-color, var(--accent)) }`: `--note-color` is never
+  // set, so the fallback applies, and the fallback reads `--accent`.
+  const before = await snap(page, '/theme-base.html', { rules: true })
+  const after = await snap(page, '/theme-changed.html', { rules: true })
+
+  const note = diff(before, after).attributions.find((a) => a.path.endsWith('p'))!
+  expect(note.causes.map((c) => c.property)).toEqual(['--accent'])
+})
+
+test('a declaration that switched tokens is the cause, not the token it left', async ({ page }) => {
+  // The note stops reading `--accent` at the same time `--accent` changes. The
+  // note's own declaration explains its new colour; `--accent` is not its business.
+  const before = await snap(page, '/theme-base.html', { rules: true })
+  await page.goto('/theme-changed.html')
+  await page.addStyleTag({ content: '.note { color: var(--ink, rgb(17, 24, 39)); }' })
+  const cdp = (await page.context().newCDPSession(page)) as unknown as CdpSession
+  const after = await capture(cdp, { rules: true })
+
+  const note = diff(before, after).attributions.find((a) => a.path.endsWith('p'))!
+  expect(note.causes).toHaveLength(1)
+  expect(note.causes[0]!.property).toBe('color')
+  expect(note.causes[0]!.via).toBeUndefined()
+})
+
+test('a container whose padding changed is named once derived changes are explained', async ({
+  page,
+}) => {
+  // The paragraphs narrow to fit the new padding, so they are the deepest nodes that
+  // resized and the section's own resize is classified derived. diff() leaves
+  // derived changes unexplained, as it always has; a caller that asks gets the cause.
+  const before = await snap(page, '/container-base.html', { rules: true })
+  const after = await snap(page, '/container-changed.html', { rules: true })
+  const result = diff(before, after)
+
+  const section = result.changes.find((c) => c.kind === 'box' && c.path.endsWith('section'))
+  expect(section?.kind === 'box' && section.cause).toBe('derived')
+  expect(result.attributions.some((a) => a.path.endsWith('section'))).toBe(false)
+
+  const explained = explain(result.changes, before.states, after.states, { includeDerived: true })
+  const named = explained.find((a) => a.path.endsWith('section'))!
+  expect(named.causes.map(describeCause)).toEqual(['.section { padding: 16px → 32px 40px }'])
 })

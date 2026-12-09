@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Theme</title>
+<!-- One theme token, read through an alias and a fallback by many nodes. Only
+     the token's value differs between the two pages. -->
+<style>
+  :root { --accent: rgb(37, 99, 235); --brand: var(--accent); }
+  body { margin: 0; font-family: system-ui, sans-serif; }
+  .chip { color: var(--brand); border: 2px solid var(--accent); padding: 4px 8px; }
+  .note { color: var(--note-color, var(--accent)); }
+</style>
+<div data-component="Toolbar">
+  <span class="chip" data-component="Chip">One</span>
+  <span class="chip" data-component="Chip">Two</span>
+  <span class="chip" data-component="Chip">Three</span>
+  <span class="chip" data-component="Chip">Four</span>
+</div>
+<p class="note" data-component="Note">Saved.</p>
