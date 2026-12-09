@@ -243,6 +243,23 @@ test('a var() shorthand replaced by a value shows the value it replaced', async 
   expect(report.unexplained).toEqual([])
 })
 
+test('the longhands of one border fold into one row', async ({ page }) => {
+  // Twelve longhands of one rule, and no shorthand that names them: the shape a
+  // CSS-in-JS rule with no source text arrives in. They moved together, so they are
+  // one edit. `.edge` has a top colour of its own, which `border` cannot state, so
+  // only its width, style and colour each fold.
+  const report = await reportFor(page, {
+    rings: ['/border-fold-base.html', '/border-fold-changed.html'],
+  })
+
+  expect(report.causes.map(describeCauseImpact).sort()).toEqual([
+    '.edge { border-color: <unset> → rgb(37, 99, 235) rgb(220, 38, 38) rgb(220, 38, 38) }',
+    '.edge { border-style: <unset> → solid }',
+    '.edge { border-width: <unset> → 2px }',
+    '.ring { border: <unset> → 2px solid rgb(220, 38, 38) }',
+  ])
+})
+
 test('groups changes under the component that owns them, collateral apart', async ({ page }) => {
   const report = await reportFor(page, {
     checkout: ['/impact-base.html', '/impact-bumped.html'],

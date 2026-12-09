@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Border fold</title>
+<!-- No border yet. The changed page adds one as twelve longhands, the shape a rule
+     with no source text (a CSS-in-JS rule inserted through the CSSOM) arrives in. -->
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; }
+  .ring, .edge { display: inline-block; padding: 8px; }
+</style>
+<span class="ring" data-component="Ring">Ring</span>
+<span class="edge" data-component="Edge">Edge</span>

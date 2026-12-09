@@ -152,6 +152,12 @@ traced to the author declaration behind it:
 Each side of a cause is the declaration that **won the cascade** — importance,
 origin, and inline style resolved the way Chromium resolves them, with
 shorthands expanded and collapsed so one `padding` edit reads as one cause.
+A rule with no source text, as CSS-in-JS libraries insert them, names no
+shorthand, only longhands. When every longhand of a shorthand changed in one
+rule and the shorthand can state both sides, they collapse the same way:
+twelve border longhands read as `border: <unset> → 1px solid transparent`.
+Longhands that differ in a way the shorthand cannot state stay apart, or
+collapse into narrower shorthands such as `border-color`.
 `source.line`/`column` are 1-based.
 
 A declaration that reads a custom property can render differently while its

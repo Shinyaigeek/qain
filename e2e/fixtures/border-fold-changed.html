@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Border fold</title>
+<!-- Each border is written as its twelve longhands. `.edge` has a top colour of
+     its own, which the `border` shorthand cannot state. -->
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; }
+  .ring, .edge { display: inline-block; padding: 8px; }
+  .ring { border-top-width: 2px; border-right-width: 2px; border-bottom-width: 2px; border-left-width: 2px; border-top-style: solid; border-right-style: solid; border-bottom-style: solid; border-left-style: solid; border-top-color: rgb(220, 38, 38); border-right-color: rgb(220, 38, 38); border-bottom-color: rgb(220, 38, 38); border-left-color: rgb(220, 38, 38); }
+  .edge { border-top-width: 2px; border-right-width: 2px; border-bottom-width: 2px; border-left-width: 2px; border-top-style: solid; border-right-style: solid; border-bottom-style: solid; border-left-style: solid; border-top-color: rgb(37, 99, 235); border-right-color: rgb(220, 38, 38); border-bottom-color: rgb(220, 38, 38); border-left-color: rgb(220, 38, 38); }
+</style>
+<span class="ring" data-component="Ring">Ring</span>
+<span class="edge" data-component="Edge">Edge</span>

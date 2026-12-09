@@ -1,4 +1,5 @@
 import { type Declaration, type RuleIndex, winner } from './rules.js'
+import { SHORTHANDS, type Shorthand } from './shorthands.js'
 import type { CapturedState, Change, QainNode, StateName } from './types.js'
 
 /**
@@ -370,12 +371,16 @@ function declarationKey(declaration: Declaration | null): string {
  * `padding: 8px 16px -> 20px 16px` wins four longhands, two of which are unchanged
  * and two of which restate one edit. Collapse anything that came from the same
  * shorthand at the same source location into a single cause.
+ *
+ * A rule with no source text names no shorthand at all: Chromium reports its twelve
+ * border longhands and nothing else. When every longhand of a shorthand changed in
+ * one rule, and the shorthand can state both sides, they are one edit too.
  */
 function dedupe(causes: DeclarationChange[]): DeclarationChange[] {
   const seen = new Set<string>()
   const out: DeclarationChange[] = []
 
-  for (const cause of causes) {
+  for (const cause of foldLonghands(causes)) {
     const shorthand = cause.after?.shorthand ?? cause.before?.shorthand
     if (!shorthand) {
       out.push(cause)
@@ -392,6 +397,73 @@ function dedupe(causes: DeclarationChange[]): DeclarationChange[] {
     })
   }
   return out
+}
+
+function foldLonghands(causes: DeclarationChange[]): DeclarationChange[] {
+  const rules = new Map<string, Map<string, DeclarationChange>>()
+  for (const cause of causes) {
+    const id = `${ruleKey(cause.before)}|${ruleKey(cause.after)}`
+    const byProperty = rules.get(id) ?? new Map<string, DeclarationChange>()
+    byProperty.set(cause.property, cause)
+    rules.set(id, byProperty)
+  }
+
+  const replaced = new Map<DeclarationChange, DeclarationChange | null>()
+  for (const byProperty of rules.values()) {
+    for (const shorthand of SHORTHANDS) {
+      if (!shorthand.serialize) continue
+      const members = shorthand.longhands.map((longhand) => byProperty.get(longhand))
+      if (members.some((m) => m === undefined || replaced.has(m))) continue
+      const changes = members as DeclarationChange[]
+      const before = stateAs(
+        shorthand,
+        changes.map((c) => c.before),
+      )
+      const after = stateAs(
+        shorthand,
+        changes.map((c) => c.after),
+      )
+      if (before === undefined || after === undefined) continue
+      for (const member of changes) replaced.set(member, null)
+      replaced.set(changes[0]!, { property: shorthand.name, before, after })
+    }
+  }
+
+  return causes.flatMap((cause) => {
+    const replacement = replaced.get(cause)
+    if (replacement === undefined) return [cause]
+    return replacement ? [replacement] : []
+  })
+}
+
+/**
+ * One side of a fold as a single declaration of `shorthand`, null when no member is
+ * set, or undefined when the shorthand cannot state what the members hold.
+ */
+function stateAs(
+  shorthand: Shorthand,
+  members: (Declaration | null)[],
+): Declaration | null | undefined {
+  if (members.every((m) => m === null)) return null
+  if (members.some((m) => m === null)) return undefined
+  const declarations = members as Declaration[]
+  const first = declarations[0]!
+
+  if (declarations.every((d) => d.shorthand === undefined)) {
+    const value = shorthand.serialize!(declarations.map((d) => d.value))
+    return value === null ? undefined : { ...first, property: shorthand.name, value }
+  }
+  // Already one declared shorthand: its own text says it better than a rebuild.
+  const declared =
+    shorthandName(first) === shorthand.name &&
+    declarations.every((d) => d.shorthand === first.shorthand)
+  return declared ? first : undefined
+}
+
+function ruleKey(declaration: Declaration | null): string {
+  if (!declaration) return '-'
+  const { origin, inline, selector, order } = declaration
+  return `${origin}|${inline}|${selector}|${order}`
 }
 
 function shorthandName(declaration: Declaration): string {
