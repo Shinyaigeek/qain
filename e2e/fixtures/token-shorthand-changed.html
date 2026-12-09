@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Token shorthand</title>
+<!-- The card reads both tokens through a shorthand. Chromium does not expand a
+     shorthand that contains var(), so its longhands arrive with no value. -->
+<style>
+  :root { --space: 24px; --radius: 12px; }
+  body { margin: 0; font-family: system-ui, sans-serif; }
+  .card { padding: var(--space); border-radius: var(--radius); background: rgb(243, 244, 246); }
+</style>
+<section class="card" data-component="Card">
+  <p>Starter plan.</p>
+</section>

@@ -259,6 +259,28 @@ test('a token reached through a var() fallback is traced too', async ({ page }) 
   expect(note.causes.map((c) => c.property)).toEqual(['--accent'])
 })
 
+test('a token read through a var() shorthand is traced through the shorthand', async ({ page }) => {
+  // Chromium cannot expand `padding: var(--space)` before substitution, so the four
+  // padding longhands arrive empty. The shorthand in the same rule is what sets them.
+  const before = await snap(page, '/token-shorthand-base.html', { rules: true })
+  const after = await snap(page, '/token-shorthand-changed.html', { rules: true })
+  const result = diff(before, after)
+
+  const declarations = before.states[0]!.rules!['html/body/section']!
+  expect(declarations.find((d) => d.property === 'padding-top')!.value).toBe('')
+  const top = winner(declarations, 'padding-top')!
+  expect(top.shorthand).toBe('padding: var(--space)')
+  expect(top.source).not.toBeNull()
+
+  const card = explain(result.changes, before.states, after.states, { includeDerived: true }).find(
+    (a) => a.path.endsWith('section'),
+  )!
+  expect(card.causes.map(describeCause).sort()).toEqual([
+    ':root { --radius: 4px → 12px } (via border-radius)',
+    ':root { --space: 16px → 24px } (via padding)',
+  ])
+})
+
 test('a declaration that switched tokens is the cause, not the token it left', async ({ page }) => {
   // The note stops reading `--accent` at the same time `--accent` changes. The
   // note's own declaration explains its new colour; `--accent` is not its business.

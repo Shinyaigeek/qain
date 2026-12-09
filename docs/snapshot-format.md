@@ -162,6 +162,13 @@ that declaration as the cause, with `"property": "--accent"` and
 `"via": "color"` naming the node's property that read it. `via` is absent on
 a cause that is the node's own declaration.
 
+Chromium does not expand a shorthand that holds `var()`, such as
+`padding: var(--space)`, so the snapshot records it whole, and its longhands
+appear with an empty `value` and no `source`. qain reads such a longhand as
+the shorthand in the same rule, so the cause is `padding`, and a token behind
+it is reported with `"via": "padding"`. Snapshots taken before this was
+handled read the same way; nothing needs recapturing.
+
 `unattributed: true` means the node
 changed but no declaration on it did — a longer label widened the button, a
 rule stopped matching, or the cause is in a stylesheet qain did not capture;

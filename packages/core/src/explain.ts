@@ -177,7 +177,7 @@ export function explain(
         { value: to?.value ?? '', at: key, tree: afterTree },
       )) {
         const id = `${cause.property}|${declarationKey(cause.before)}|${declarationKey(cause.after)}`
-        if (!custom.has(id)) custom.set(id, { ...cause, via: property })
+        if (!custom.has(id)) custom.set(id, { ...cause, via: shorthandName((to ?? from)!) })
       }
       // An unchanged value is never the cause of a change, so it does not belong in
       // the suspect list. Comparing anything *but* the value would keep it: a v2→v3

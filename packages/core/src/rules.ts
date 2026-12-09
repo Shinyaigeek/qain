@@ -1,4 +1,5 @@
 import type { CdpSession, CssProperty, RuleMatch, StyleSheetHeader } from './cdp.js'
+import { shorthandsCovering } from './shorthands.js'
 
 /**
  * Which CSS rule set this value.
@@ -71,7 +72,40 @@ export function winner(declarations: Declaration[], property: string): Declarati
       bestRank = rank
     }
   }
-  return best
+  return best?.value === '' ? (substituted(declarations, best) ?? best) : best
+}
+
+/**
+ * Chromium does not expand a shorthand holding `var()`: until the variable is
+ * substituted it cannot know which part is which longhand. The shorthand arrives
+ * whole, and each longhand arrives on its own with an empty value and no source.
+ * The shorthand is the declaration that sets it, so the longhand reads as if
+ * Chromium had expanded it, carrying the shorthand's whole text as its value.
+ *
+ * Done here rather than at capture so that snapshots already on disk read right.
+ */
+function substituted(declarations: Declaration[], pending: Declaration): Declaration | null {
+  const covering = new Set(shorthandsCovering(pending.property).map((s) => s.name))
+  const shorthand = declarations.findLast(
+    (d) => covering.has(d.property) && d.value !== '' && sameRule(d, pending),
+  )
+  if (!shorthand) return null
+  return {
+    ...pending,
+    value: shorthand.value,
+    important: shorthand.important,
+    shorthand: `${shorthand.property}: ${shorthand.value}`,
+    source: shorthand.source,
+  }
+}
+
+function sameRule(a: Declaration, b: Declaration): boolean {
+  return (
+    a.selector === b.selector &&
+    a.order === b.order &&
+    a.origin === b.origin &&
+    a.inline === b.inline
+  )
 }
 
 function compare(a: [number, number, number], b: [number, number, number]): number {

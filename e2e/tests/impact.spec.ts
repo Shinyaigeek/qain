@@ -218,6 +218,31 @@ test('a container padding change is named, and its children land under it', asyn
   expect(report.unexplained).toEqual([])
 })
 
+test('a token read through a var() shorthand is named as the cause', async ({ page }) => {
+  // `.card { padding: var(--space); border-radius: var(--radius) }` is the same text
+  // on both pages. Chromium leaves a var() shorthand unexpanded, so its longhands
+  // carry no value of their own and only the shorthand names the token.
+  const report = await reportFor(page, {
+    card: ['/token-shorthand-base.html', '/token-shorthand-changed.html'],
+  })
+
+  expect(report.causes.map(describeCauseImpact).sort()).toEqual([
+    ':root { --radius: 4px → 12px }',
+    ':root { --space: 16px → 24px }',
+  ])
+  expect(report.causes.every((c) => c.source.includes('token-shorthand-changed.html'))).toBe(true)
+  expect(report.unexplained).toEqual([])
+})
+
+test('a var() shorthand replaced by a value shows the value it replaced', async ({ page }) => {
+  const report = await reportFor(page, {
+    card: ['/token-shorthand-base.html', '/token-shorthand-local.html'],
+  })
+
+  expect(report.causes.map(describeCauseImpact)).toEqual(['.card { padding: var(--space) → 24px }'])
+  expect(report.unexplained).toEqual([])
+})
+
 test('groups changes under the component that owns them, collateral apart', async ({ page }) => {
   const report = await reportFor(page, {
     checkout: ['/impact-base.html', '/impact-bumped.html'],
