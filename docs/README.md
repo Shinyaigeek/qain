@@ -14,9 +14,9 @@ from [`examples/`](../examples).
 - **[Recipes](./recipes.md)** — snapshot a dev server, scope to one element,
   point at a Storybook story, extract computed styles as data, gate CI and
   coding agents on the exit code.
-- **[Impact reports](../packages/impact/README.md)** — feed it a PR and get
-  the blast radius: which components a library bump, theme edit or component
-  change actually moved, grouped by the stylesheet that caused it.
+- **[Impact reports](../packages/impact/README.md)** — hand it the snapshots
+  you captured before and after a change and get the blast radius: one row per
+  declaration that moved, with the components and pages it reached.
 - **[GitHub Action](./github-action.md)** — a sticky PR comment with the
   semantic diff and before/after/diff screenshots whenever a committed
   baseline changes.

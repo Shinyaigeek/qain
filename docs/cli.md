@@ -132,37 +132,44 @@ Both snapshots must carry `snap --replay` data.
 
 ## `qain impact`
 
-The blast radius of the working tree: which components changed, in which
-targets, and which stylesheet caused it. Captures every target in
-`qain.impact.json` at HEAD, diffs each against a baseline committed from the
-base branch, and folds the results into one report.
+The blast radius of a change, from two snapshot sets: one row per cause, with
+the components and snapshots it reached. Building, serving and capturing the
+app are yours; `impact` only reads the snapshots `qain snap`,
+`@qain/storybook` or `@qain/playwright` wrote on each side.
 
 ```sh
-qain impact --update                 # on the base branch: write the baselines
-qain impact                          # on the PR: report the blast radius
-qain impact --shots shots/ --markdown impact.md
+qain snap http://localhost:3000/checkout --rules -o before/checkout.qain.json
+# ...switch to the PR revision, rebuild, serve...
+qain snap http://localhost:3000/checkout --rules -o after/checkout.qain.json
+
+qain impact before/ after/
+qain impact before/ after/ --markdown impact.md --shots shots/
 ```
+
+Each argument is a directory of `*.qain.json`, walked recursively and paired
+by relative path, or a single snapshot file. A name on one side only is
+reported as `added` or `removed`.
 
 | option | default | what |
 | --- | --- | --- |
-| `--config <file>` | `qain.impact.json` | Target list, grouping attributes, origin patterns. |
-| `--update` | off | Rewrite the baselines instead of diffing. Run on the base branch, never on the PR. |
-| `--shots <dir>` | off | Render `before/after/diff.png` per changed target, from the snapshots alone. |
+| `--config <file>` | `qain.impact.json`, if present | `componentAttributes`, `ignoreIds`, `omitDerived`. Any other key is an error. |
+| `--ignore-id <glob>` | none | Added to the config's `ignoreIds`. Repeatable. See `qain diff --ignore-id`. |
+| `--shots <dir>` | off | Render `before/after/diff.png` per changed pair, from the snapshots alone. Both sides need `snap --replay` data. |
+| `--browser <path>` | bundled | Chromium executable for `--shots`. |
 | `--markdown <file>` | off | Write the report as a PR comment. |
 | `--json` | off | Emit the report as JSON. |
-| `--omit-derived` | off | Hide components that only moved. |
+| `--omit-derived` | off | Drop collateral, changes that only moved, from the report. |
 | `--no-color` | off | Plain text. |
 
-Exit code is `0` when nothing changed, `1` when something changed **or a target
-has no baseline**, and `2` on a broken run. An unbaselined target is unreviewed
-rather than clean.
+Exit code is `0` when nothing changed, `1` when something changed **or a name
+is on one side only**, and `2` on a broken run: an unreadable snapshot or a bad
+config. A page captured on one side only is unreviewed rather than clean.
 
-Targets are captured with rules and replay data unconditionally — the first is
-what lets the report name the library behind a change, the second is what lets
-`--shots` render without re-running the app.
-
-Component names come from an attribute the design system stamps on its own root
-elements (`data-component` by default); each changed node is grouped under the
-nearest ancestor carrying one. See
-[`@qain/impact`](../packages/impact/README.md) for the full configuration, the
-CI shape, and what bundled CSS and runtime CSS-in-JS cost you.
+Capture both sides with `--rules`: the matched rules are what let a change be
+traced to the declaration behind it. A change with no cause is listed under
+`structure` when the DOM itself changed, or `unexplained` when the rendering
+changed and no declaration did. Component names come from an attribute the
+design system stamps on its own root elements (`data-component` by default);
+each changed node is grouped under the nearest ancestor carrying one. See
+[`@qain/impact`](../packages/impact/README.md) for how to read the report and
+configure it.
