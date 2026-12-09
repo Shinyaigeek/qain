@@ -33,6 +33,7 @@ export {
   GEOMETRIC_PROPERTIES,
   NON_RENDERED_TAGS,
 } from './projection.js'
+export { type RekeyOptions, rekey } from './rekey.js'
 export { type ReplayOptions, renderReplay, renderReplayDiff } from './replay.js'
 export { formatHtml, formatText } from './report.js'
 export {

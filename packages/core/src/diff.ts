@@ -8,6 +8,7 @@ import {
   GEOMETRIC_PROPERTIES,
   INHERITED_PROPERTIES,
 } from './projection.js'
+import { rekey } from './rekey.js'
 import {
   type Box,
   type Cause,
@@ -41,9 +42,20 @@ export interface DiffOptions {
    * from run to run depending on the network.
    */
   ignorePaintOrder?: boolean
+  /**
+   * Globs (`*` wildcard) for ids the page generates per load, e.g. `mantine-*`.
+   * Both snapshots are rekeyed as if those ids were absent; see `rekey`.
+   */
+  ignoreIds?: readonly string[]
 }
 
-export function diff(before: Snapshot, after: Snapshot, options: DiffOptions = {}): Diff {
+export function diff(
+  beforeSnapshot: Snapshot,
+  afterSnapshot: Snapshot,
+  options: DiffOptions = {},
+): Diff {
+  const before = rekey(beforeSnapshot, options)
+  const after = rekey(afterSnapshot, options)
   const ignoredProperties = new Set(options.ignoreProperties ?? DEFAULT_IGNORED_PROPERTIES)
   const ignoredAttributes = new Set(options.ignoreAttributes ?? DEFAULT_IGNORED_ATTRIBUTES)
   const tolerance = options.boxTolerance ?? DEFAULT_BOX_TOLERANCE

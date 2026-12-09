@@ -12,6 +12,7 @@ import {
   formatText,
   PSEUDO_STATES,
   type PseudoState,
+  rekey,
   renderReplay,
   renderReplayDiff,
   type Snapshot,
@@ -61,6 +62,9 @@ diff options
       --ignore-paint-order do not report paint-order (stacking) changes; use when
                            part of the tree is out of the page's control, such as a
                            cross-origin iframe that paints only once it loads
+      --ignore-id <glob>   treat ids matching the glob as absent, for ids the page
+                           generates per load (\`--ignore-id 'mantine-*'\`);
+                           repeatable, \`*\` matches any run of characters
       --replay <file>      write a before/after replay you can fade between
                            (capture both snapshots with \`snap --replay\` first)
       --serve              host the view on localhost instead of writing a file;
@@ -290,6 +294,7 @@ async function compare(argv: string[]): Promise<number> {
       json: { type: 'boolean', default: false },
       'omit-derived': { type: 'boolean', default: false },
       'ignore-paint-order': { type: 'boolean', default: false },
+      'ignore-id': { type: 'string', multiple: true },
       // node:util's parseArgs has no --no-<flag> support, so the negation is the flag.
       'no-color': { type: 'boolean', default: false },
       tolerance: { type: 'string' },
@@ -302,8 +307,11 @@ async function compare(argv: string[]): Promise<number> {
     return 2
   }
 
-  const before = await readSnapshot(beforePath)
-  const after = await readSnapshot(afterPath)
+  // Rekeyed here rather than inside diff(), so the replay views agree with the
+  // diff on which node is which.
+  const ignoreIds = values['ignore-id'] ?? []
+  const before = rekey(await readSnapshot(beforePath), { ignoreIds })
+  const after = rekey(await readSnapshot(afterPath), { ignoreIds })
 
   const result = diff(before, after, {
     omitDerived: values['omit-derived'],
