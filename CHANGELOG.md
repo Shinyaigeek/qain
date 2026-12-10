@@ -7,6 +7,8 @@ this monorepo are versioned together under
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-12-10
+
 ### Added
 
 - **`@qain/playwright` installs alongside Flashwright.** Flashwright, a
@@ -146,7 +148,8 @@ Initial release. Packages: `@qain/cli` (the `qain` CLI), `@qain/core`, `@qain/pl
   matcher, and Storybook test-runner matcher.
 - GitHub Action for posting diff summaries as PR comments.
 
-[Unreleased]: https://github.com/Shinyaigeek/qain/compare/v0.0.6...HEAD
+[Unreleased]: https://github.com/Shinyaigeek/qain/compare/v0.0.7...HEAD
+[0.0.7]: https://github.com/Shinyaigeek/qain/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/Shinyaigeek/qain/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/Shinyaigeek/qain/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/Shinyaigeek/qain/compare/v0.0.3...v0.0.4
