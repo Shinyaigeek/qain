@@ -1,6 +1,6 @@
 {
   "name": "@qain/vitest",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "Vitest browser-mode matcher for qain style snapshots.",
   "type": "module",
   "main": "./dist/index.js",
