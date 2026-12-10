@@ -61,6 +61,12 @@ locally and run `pnpm install --no-frozen-lockfile`. Don't commit the result.
   touches diff output, paste a before/after.
 - New behaviour needs coverage in `e2e/` or `examples/`.
 
+## Releasing
+
+Maintainers only — see [RELEASING.md](./RELEASING.md) for how a tagged release
+becomes an npm publish, and how the npm trusted-publishing (OIDC) setup is
+configured.
+
 ## Reporting bugs and asking for features
 
 Use the issue templates. A repro (ideally a minimal HTML page or a failing

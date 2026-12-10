@@ -59,3 +59,7 @@ gaps in these are welcome:
   through Dependabot for review.
 - **Published packages carry npm provenance** and are published from a tagged
   release via a version-verified workflow.
+- **Publishing uses npm trusted publishing (OIDC).** The release workflow
+  authenticates with a short-lived token minted by GitHub for that one run; no
+  long-lived npm token exists to be leaked from CI. See
+  [RELEASING.md](./RELEASING.md).

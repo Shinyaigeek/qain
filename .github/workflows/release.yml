@@ -10,9 +10,15 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write # npm provenance
+      # Mints the OIDC token that authenticates the publish (npm trusted
+      # publishing) and signs the provenance attestation. No NPM_TOKEN exists.
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # pnpm is pinned by `packageManager` in package.json. Trusted publishing
+      # needs >= 11.1.3: earlier builds forwarded setup-node's unexpanded
+      # `${NODE_AUTH_TOKEN}` placeholder as a literal bearer token, and the
+      # registry answered 404 before OIDC was ever tried.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -48,6 +54,9 @@ jobs:
 
       # -r skips the private packages (root, e2e, examples) on its own.
       # `access: public` for the scoped packages comes from their publishConfig.
+      #
+      # Authentication is npm trusted publishing (OIDC): deliberately no
+      # NODE_AUTH_TOKEN. Every @qain/* package must have this repo + this
+      # workflow filename registered as its trusted publisher on npmjs.com, or
+      # that package alone fails with a 404. See RELEASING.md.
       - run: pnpm publish -r --provenance --no-git-checks
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
