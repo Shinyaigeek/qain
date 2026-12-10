@@ -1,9 +1,12 @@
 # Releasing qain
 
-Maintainer notes. Publishing is automated: cutting a GitHub Release runs
+Maintainer notes. Cutting a GitHub Release runs
 [`.github/workflows/release.yml`](./.github/workflows/release.yml), which
-verifies the tag, builds, runs the full test suite, and publishes every
-`@qain/*` package.
+verifies the tag, builds, runs the full test suite, and **stages** every
+`@qain/*` package with
+[npm staged publishing](https://docs.npmjs.com/staged-publishing). A staged
+version is not installable. It goes live only when a maintainer approves it on
+npmjs.com with 2FA, so CI alone can never ship a release.
 
 There is **no `NPM_TOKEN`**. The workflow authenticates to npm with
 [trusted publishing](https://docs.npmjs.com/trusted-publishers/): GitHub mints
@@ -19,10 +22,15 @@ long-lived is stored anywhere, so there is no token to leak, rotate, or scope.
    `package.json` versions exactly — the workflow hard-fails otherwise, because
    a mismatched tag publishes the wrong version under the right name and npm
    has no undo).
-3. Publishing starts on `release: published`. Watch the run.
+3. Staging starts on `release: published`. Watch the run.
+4. On npmjs.com, open **Staged Packages**, check each version (file list,
+   size, provenance), and **Approve** all five in one batch with 2FA. Approval
+   waits while npm's malware scan runs. `npm stage list` and
+   `npm stage approve <stage-id>` do the same from a terminal.
 
-`pnpm publish -r` skips packages whose version is already on the registry, so a
-re-run after a partial failure republishes only what is missing.
+The job packs with `pnpm pack`, which rewrites `workspace:*` to real versions,
+and stages the tarballs with `npm stage publish`. It skips versions already on
+the registry, so a re-run after a partial failure stages only what is missing.
 
 ## One-time npmjs.com setup
 
@@ -41,16 +49,25 @@ For each package, go to
 | Repository | `qain` |
 | Workflow filename | `release.yml` |
 | Environment | *(leave empty)* |
+| Allowed actions | `npm stage publish` only (the default since 2026-09-03) |
 
 The workflow filename is matched exactly, including the `.yml` extension —
 renaming or moving the workflow breaks publishing until the config is updated
-to match. Each package holds one trusted publisher at a time.
+to match. A package can hold several trusted publisher configurations, and a
+token that matches any one of them is accepted.
+
+A new configuration expires if it has not authorized a successful publish or
+stage within 2 days of being created.
 
 npm CLI 11.10+ also ships `npm trust`, which sets the same configuration for
 several packages in one command instead of five trips through the UI. The web
 UI is the reference path; treat the command as a convenience.
 
 ### Then remove token access
+
+[`beta.yml`](./.github/workflows/beta.yml) still publishes with `NPM_TOKEN`.
+Move it to trusted publishing first, with its own configuration per package
+and `beta.yml` as the workflow filename, or it stops working at step 2 below.
 
 Once a release has published successfully over OIDC:
 
@@ -70,6 +87,8 @@ the rollback path.
 
 - **`id-token: write`** on the publish job. Without it GitHub mints no OIDC
   token and the publish falls back to unauthenticated.
+- **npm >= 11.15** for `npm stage`. The job uses the npm bundled with the Node
+  in `.nvmrc`.
 - **pnpm >= 11.1.3.** Earlier pnpm 11 builds forwarded the unexpanded
   `${NODE_AUTH_TOKEN}` placeholder that `actions/setup-node` writes into
   `.npmrc` as a literal bearer token; the registry rejected it with a `404`
@@ -95,13 +114,17 @@ like the rest.
 
 - **`404 Not Found` on one package** — its trusted publisher is missing or
   mismatched (wrong workflow filename, wrong repo, an environment set on one
-  side only). Compare the npm config against the table above.
+  side only). Compare the npm config against the table above. All fields are
+  case-sensitive. A direct `npm publish` or `pnpm publish` against a stage-only
+  configuration fails the same way, so check the job still runs
+  `npm stage publish`.
 - **`404` on every package** — the OIDC token was never minted or never used.
   Check `id-token: write` is still on the job and that the pnpm version did not
   get lowered.
 - **Publish succeeded but no provenance badge** — the run lost `id-token:
   write`, or `--provenance` was dropped from the publish step.
-- **Need to ship right now** — re-add `NPM_TOKEN` as a repository secret and
-  `NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}` to the publish step's `env`.
-  This only works if *Publishing access* has not yet been set to disallow
-  tokens.
+- **Need to ship right now** — re-add `NPM_TOKEN` as a repository secret,
+  replace the stage step with `pnpm publish -r --provenance --no-git-checks`,
+  and give it `NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}` in `env`. That skips
+  the approval step. It only works if *Publishing access* has not yet been set
+  to disallow tokens.

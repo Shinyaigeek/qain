@@ -52,11 +52,31 @@ jobs:
       - run: pnpm test
       - run: pnpm demo
 
+      # pnpm pack rewrites `workspace:*` to the real version; `npm stage publish`
+      # would ship it literally, so it stages the packed tarballs instead.
       # -r skips the private packages (root, e2e, examples) on its own.
-      # `access: public` for the scoped packages comes from their publishConfig.
+      - run: pnpm -r --filter './packages/*' exec pnpm pack --pack-destination "$RUNNER_TEMP/packs"
+
+      # Staged publishing: this job only stages each version. Nothing reaches
+      # `npm install` until a maintainer approves it on npmjs.com with 2FA, so a
+      # compromised workflow cannot ship a release on its own. See RELEASING.md.
       #
       # Authentication is npm trusted publishing (OIDC): deliberately no
       # NODE_AUTH_TOKEN. Every @qain/* package must have this repo + this
       # workflow filename registered as its trusted publisher on npmjs.com, or
-      # that package alone fails with a 404. See RELEASING.md.
-      - run: pnpm publish -r --provenance --no-git-checks
+      # that package alone fails with a 404. `npm stage` needs npm >= 11.15,
+      # which the Node in .nvmrc bundles.
+      #
+      # A version already on the registry is skipped, so a re-run after a partial
+      # failure stages only what is missing.
+      - name: Stage every package for approval
+        run: |
+          for tarball in "$RUNNER_TEMP"/packs/*.tgz; do
+            name=$(tar -xzOf "$tarball" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0)).name")
+            version=$(tar -xzOf "$tarball" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0)).version")
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already published; skipping"
+              continue
+            fi
+            npm stage publish "$tarball" --access public --provenance
+          done
