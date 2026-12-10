@@ -63,3 +63,6 @@ gaps in these are welcome:
   authenticates with a short-lived token minted by GitHub for that one run; no
   long-lived npm token exists to be leaked from CI. See
   [RELEASING.md](./RELEASING.md).
+- **Every release waits for a human.** The release workflow only stages each
+  version (npm staged publishing). It becomes installable when a maintainer
+  approves it on npmjs.com with 2FA.
